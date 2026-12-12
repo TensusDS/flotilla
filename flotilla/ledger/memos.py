@@ -73,21 +73,30 @@ def checked_for(actor, text: str) -> str:
     return checked(text)
 
 
-def former_owners(row) -> list[str]:
+def former_owners(row) -> list[tuple[str, dt.datetime]]:
     """The owners a row was adopted from, the last first, as each adopt event names it (`evidence.from`): the
     `adopted_from` trail, `B <- A`, cannot be split when a project's own name pattern holds ` <- ` (review of
     3a6ffa2, minor 1)."""
-    named = [str((event.get("evidence") or {}).get("from") or "") for event in reversed(row.history or [])
-             if event.get("move") == "adopt"]
-    return [name for name in named if name]
+    owners = []
+    for event in reversed(row.history or []):
+        if event.get("move") != "adopt":
+            continue
+        name = (event.get("evidence") or {}).get("from")
+        at = _aware_time(event.get("at"))
+        if isinstance(name, str) and name and at is not None:
+            owners.append((name, at))
+    return owners
 
 
 def inherited(found: dict, row) -> Memo | None:
-    """The note the heir of an adopted row is shown: the last former owner's that left one - a seat that died before
-    it wrote a note does not hide the note of the one before it (review of 3a6ffa2, minor 2)."""
-    for name in former_owners(row):
-        if name != row.owner and (row.id, name) in found:
-            return found[(row.id, name)]
+    """Try each former owner's last note as of the adoption, newest adoption first."""
+    for name, cutoff in former_owners(row):
+        if name == row.owner:
+            continue
+        for memo in reversed(found.get((row.id, name), [])):
+            # Times have second precision. A note just after adoption in the same second is indistinguishable.
+            if dt.datetime.fromisoformat(memo.at) <= cutoff:
+                return memo
     return None
 
 
@@ -121,22 +130,23 @@ def _records(state_dir, repo_key: str) -> list:
     return found
 
 
-def _aware(moment: str) -> bool:
+def _aware_time(moment: str | None) -> dt.datetime | None:
     try:
-        return dt.datetime.fromisoformat(moment).tzinfo is not None
+        at = dt.datetime.fromisoformat(moment)
+        return at if at.tzinfo is not None else None
     except (TypeError, ValueError):
-        return False
+        return None
 
 
-def latest(state_dir, repo_key: str) -> dict[tuple[str, str], Memo]:
-    """The last memo of each writer on each row; a record that cannot be read, has no time with its zone, or holds
+def history(state_dir, repo_key: str) -> dict[tuple[str, str], list[Memo]]:
+    """Memos in log order for each writer on each row; a record that cannot be read, has no time with its zone, or holds
     text that breaks the original storage rules is left out, never raised."""
-    found: dict[tuple[str, str], Memo] = {}
+    found: dict[tuple[str, str], list[Memo]] = {}
     for record in _records(state_dir, repo_key):
         if not isinstance(record, dict):
             continue
         fields = [record.get(key) for key in ("row", "writer", "text", "at")]
-        if not all(isinstance(value, str) for value in fields) or not _aware(fields[3]):
+        if not all(isinstance(value, str) for value in fields) or _aware_time(fields[3]) is None:
             continue
         try:
             if _checked_stored(fields[2]) != fields[2]:
@@ -146,8 +156,12 @@ def latest(state_dir, repo_key: str) -> dict[tuple[str, str], Memo]:
         via = record.get("via")
         memo = Memo(*fields, via=via if via in ("as", "census") else "",
                     by_person=via == "as" and record.get("by_person") is True)
-        found[(memo.row, memo.writer)] = memo
+        found.setdefault((memo.row, memo.writer), []).append(memo)
     return found
+
+
+def latest(state_dir, repo_key: str) -> dict[tuple[str, str], Memo]:
+    return {key: notes[-1] for key, notes in history(state_dir, repo_key).items()}
 
 
 def render(memo: Memo, *, label: str, now: dt.datetime) -> list[str]:
@@ -210,20 +224,22 @@ def for_session(state_dir, repo_key: str, rows: dict, name: str) -> list[tuple[s
     """(label, memo) for what a session should see of its notes: its own on each open row it owns or reads and on its
     post row (or lead key), and on an open row it owns the note a former owner left (`inherited`) - labelled as
     theirs. A reader's or a mover's note on the row is theirs alone (review of d0517a3, I3)."""
-    found = latest(state_dir, repo_key)
+    found = history(state_dir, repo_key)
     said: list[tuple[str, Memo]] = []
     for row in rows.values():
         if not row.is_open or name not in (row.owner, row.reader):
             continue
         seat = row.state == "reserved" and row.owner == name
-        mine = found.get((row.id, name))
-        if mine is not None:
+        notes = found.get((row.id, name))
+        if notes:
+            mine = notes[-1]
             whose = "" if mine.by_person else "your "
             said.append((whose + ("seat note" if seat else f"note on {row.branch}"), mine))
         left = inherited(found, row) if row.owner == name and not seat else None
         if left is not None:
             said.append((f"left by {left.writer} on {row.branch}", left))
-    lead = found.get((lead_key(name), name))
-    if lead is not None:
+    notes = found.get((lead_key(name), name))
+    if notes:
+        lead = notes[-1]
         said.append(("seat note" if lead.by_person else "your seat note", lead))
     return said

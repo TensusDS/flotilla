@@ -65,7 +65,7 @@ def test_latest_survives_a_torn_tail_and_an_unreadable_log(tmp_path):
 
 def test_a_record_of_the_wrong_shape_is_skipped(tmp_path):
     from flotilla.core.storage import LocalLogStore
-    LocalLogStore(tmp_path / "memos").append(KEY, {"row": "r1", "writer": 7, "text": "x", "at": "t"})
+    LocalLogStore(tmp_path / "memos").append(KEY, {"row": "r1", "writer": 7, "text": "x", "at": NOW.isoformat()})
     memos.write(tmp_path, KEY, memo(text="good"))
     assert list(memos.latest(tmp_path, KEY)) == [("r1", "main session 1")]
 
@@ -266,25 +266,44 @@ def test_a_memo_that_cannot_be_written_keeps_the_moves_output(tmp_path, monkeypa
     assert code == 0 and "feat/x" in out and "working note was not written" in out
 
 
-def test_work_show_and_adopt_survive_a_damaged_memo_log(tmp_path, monkeypatch):
-    """I2: a row stays viewable, and an adoption already recorded is never reported refused."""
-    root, tree, code, out = handed_project(tmp_path, monkeypatch, memo="kept")
-    from flotilla.ledger.commands import open_ledger
-    key = open_ledger(root).repo_key
-    log = tmp_path / "state" / "memos" / f"{key}.jsonl"
-    log.write_text("{not json\n" + log.read_text(encoding="utf-8"), encoding="utf-8")
-    monkeypatch.setattr(memos, "latest", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("torn")))
-    code, out = run_cli("work", "show", "feat/x", "--root", str(root))
-    assert code == 0 and "history:" in out and "working notes could not be read" in out
+def show_and_adopt(root):
     from types import SimpleNamespace
     from fleetkit import session
     from flotilla.ledger import commands
     from ledgerkit import actor
-    ledger = open_ledger(root)
+    code, out = run_cli("work", "show", "feat/x", "--root", str(root))
+    assert code == 0 and "history:" in out
+    ledger = commands.open_ledger(root)
     ledger.census = lambda: [session("main session 2", "000002"), session("orchestrator 1", "000003")]
     row, text = commands._adopt(ledger, actor(ledger, "orchestrator 1"),
                                 SimpleNamespace(branch="feat/x", from_=None, to="main session 2"))
-    assert row.owner == "main session 2" and "working notes could not be read" in text
+    assert row.owner == "main session 2"
+    return out, text
+
+
+def test_work_show_and_adopt_survive_a_damaged_memo_log(tmp_path, monkeypatch):
+    from flotilla.ledger.commands import open_ledger
+    root, tree, code, out = handed_project(tmp_path, monkeypatch, memo="kept")
+    assert code == 0, out
+    key = open_ledger(root).repo_key
+    log = tmp_path / "state" / "memos" / f"{key}.jsonl"
+    log.write_text("{not json\n" + log.read_text(encoding="utf-8"), encoding="utf-8")
+    shown, adopted_text = show_and_adopt(root)
+    assert f"{OWNER}'s note" in shown and "  | kept" in shown
+    assert f"left by {OWNER} on feat/x" in adopted_text and "  | kept" in adopted_text
+
+
+def test_work_show_and_adopt_survive_a_memo_read_failure(tmp_path, monkeypatch):
+    """I2: a row stays viewable, and an adoption already recorded is never reported refused."""
+    root, tree, code, out = handed_project(tmp_path, monkeypatch, memo="kept")
+    assert code == 0, out
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("torn")
+
+    monkeypatch.setattr(memos, "_records", broken)
+    shown, adopted_text = show_and_adopt(root)
+    assert "working notes could not be read" in shown and "working notes could not be read" in adopted_text
 
 
 # -- the re-review of 76c078a --
@@ -357,9 +376,54 @@ def test_work_note_that_cannot_be_written_is_refused_plainly(tmp_path, monkeypat
 def adopted(row_id, *owners):
     """A row adopted from each of `owners` in turn, as steering.adopt records it (evidence `from`)."""
     from flotilla.ledger.model import Row
-    history = [{"move": "claim", "evidence": {}}] + [{"move": "adopt", "evidence": {"from": name}} for name in owners]
+    history = [{"move": "claim", "evidence": {}}]
+    history.extend({"move": "adopt", "at": NOW.isoformat(), "evidence": {"from": name}} for name in owners)
     trail = " <- ".join(reversed(owners))
     return Row(id=row_id, branch="feat/x", owner=OWNER, state="claimed", adopted_from=trail, history=history)
+
+
+def test_only_the_owner_inherits_on_an_adopted_row(tmp_path):
+    row = adopted("r1", "main session 7")
+    row.reader = READER
+    left = memo(writer="main session 7", text="handoff")
+    reading = memo(writer=READER, text="review")
+    for note in (left, reading):
+        memos.write(tmp_path, KEY, note)
+    rows = {row.id: row}
+    assert memos.for_session(tmp_path, KEY, rows, READER) == [("your note on feat/x", reading)]
+    assert memos.for_session(tmp_path, KEY, rows, OWNER) == [("left by main session 7 on feat/x", left)]
+
+
+@pytest.mark.parametrize("output", ["adopt", "compact"])
+def test_inheritance_stops_at_adoption_even_if_the_former_owner_returns_as_reader(tmp_path, output):
+    from types import SimpleNamespace
+    from flotilla.ledger.commands import _inherited_notes
+    row = adopted("r1", READER)
+    row.reader = READER
+    left = memo(writer=READER, text="handoff", at="2026-11-20T13:00:00+01:00")
+    reading = memo(writer=READER, text="review", at="2026-11-20T11:00:01-01:00")
+    for note in (memo(writer=READER, text="draft"), left, reading):
+        memos.write(tmp_path, KEY, note)
+    assert memos.on_row(tmp_path, KEY, row.id) == [reading]
+    rows = {row.id: row}
+    assert memos.for_session(tmp_path, KEY, rows, READER) == [("your note on feat/x", reading)]
+    if output == "compact":
+        assert memos.for_session(tmp_path, KEY, rows, OWNER) == [(f"left by {READER} on feat/x", left)]
+    else:
+        lines = _inherited_notes(SimpleNamespace(state_dir=tmp_path, repo_key=KEY), [row])
+        assert lines[1:] == ["  | handoff"]
+
+
+@pytest.mark.parametrize("cutoff", ["bad", None, "2026-11-20T12:00:00", "2026-11-20T12:00:00Z"])
+def test_fallback_uses_each_former_owners_own_adoption_time(tmp_path, cutoff):
+    row = adopted("r1", "main session 5", "main session 7")
+    row.history[-2]["at"] = "2026-11-20T11:55:00Z"
+    row.history[-1]["at"] = cutoff
+    left = memo(writer="main session 5", text="handoff")
+    memos.write(tmp_path, KEY, left)
+    memos.write(tmp_path, KEY, memo(writer="main session 5", text="late", at="2026-11-20T11:56:00Z"))
+    memos.write(tmp_path, KEY, memo(writer="main session 7", text="late", at="2026-11-20T12:01:00Z"))
+    assert memos.for_session(tmp_path, KEY, {row.id: row}, OWNER) == [("left by main session 5 on feat/x", left)]
 
 
 def test_the_last_former_owner_with_a_note_is_shown(tmp_path):

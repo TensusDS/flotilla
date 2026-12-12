@@ -257,7 +257,7 @@ def _inherited_notes(ledger, rows) -> list[str]:
     now = _dt.datetime.now(_dt.timezone.utc)
     lines = []
     try:
-        found = memos.latest(ledger.state_dir, ledger.repo_key)
+        found = memos.history(ledger.state_dir, ledger.repo_key)
         for row in rows:
             left = memos.inherited(found, row)   # a reader's note on the row is not the heir's inheritance
             if left is not None:
