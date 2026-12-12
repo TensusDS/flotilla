@@ -3,6 +3,20 @@
 Every release is a tagged commit on GitHub. flotilla is pre-1.0: a minor version may change an interface. Why
 each change was made is in [docs/specs/2026-09-22-decisions-log.md](docs/specs/2026-09-22-decisions-log.md).
 
+## 0.34.1 - 2026-12-12
+
+- **Remotes on a non-default port get a new repository key.** Repositories on different ports could share a ledger and approvals. If only the old ledger exists, flotilla warns you and shows both keys. Nothing is copied or moved. See [Remotes with a non-default port](USER_MANUAL.md#remotes-with-a-non-default-port).
+- **Working notes.** The command guard no longer splits a quoted multi-line note at its line breaks when the whole command is one `flotilla work note`, `hand`, `wait` or `fix`. Any other command is still judged line by line.
+- New notes reject invisible marks and lines that start with a combining mark. Earlier notes remain readable.
+- An empty `--memo` now stops the move. Seats are told to leave it off a wait on a row they neither own nor read.
+- If live sessions share a name, flotilla refuses notes under that name and withholds them after compaction until the names are distinct.
+- A note you set for a seat with `--as` is labelled "set by the person".
+- An adopted row carries the former owner's last note at handover. A later note they write as a reviewer stays in `work show`.
+- The [privacy policy](PRIVACY.md#what-it-stores-where-and-for-how-long) explains where working notes live and why replacing a note leaves its earlier text on disk.
+- **After compaction**, the seat sees whole notes up to 4,000 characters. The lead note comes first, then post notes, the seat's other notes and inherited notes, newest first in each group.
+- The hook names omitted branches and points to `flotilla work show <branch>`. If the census or ledger fails, it still tells the seat how to recover its notes.
+- **Compaction windows.** `flotilla spawn` shows the window each seat was launched with. `flotilla fleet` says "window not recorded" when the post row has no record of it.
+
 ## 0.34.0 - 2026-11-20
 
 A fleet's seats lived for days and carried 500k-1M tokens of context, re-read on every step: in one machine's three

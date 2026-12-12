@@ -45,7 +45,7 @@ def shown(window: int | None) -> str:
     return f"compacts near {window // 1000}k"
 
 
-#: What `recorded` gives for a seat whose reserve event names no window: raised by a flotilla before 0.34.
+#: What `recorded` gives for a seat whose reserve event names no window.
 UNKNOWN = "unknown"
 
 
@@ -59,13 +59,18 @@ def with_window(settings_json: str, window: int | None) -> str:
     return json.dumps(data)
 
 
+def command_window(command: list[str]) -> int | None:
+    """Read the window from the settings passed by launch.argv, excluding the final prompt."""
+    import json
+    if "--settings" not in command[:-1]:
+        return None
+    value = json.loads(command[command.index("--settings") + 1]).get("autoCompactWindow")
+    return value if isinstance(value, int) else None
+
+
 def of_command(command: list[str]) -> str:
     """The window a launch command carries, as a dry run says it (`--settings` itself is hidden there)."""
-    import json
-    if "--settings" not in command:
-        return shown(None)
-    value = json.loads(command[command.index("--settings") + 1]).get("autoCompactWindow")
-    return shown(value if isinstance(value, int) else None)
+    return shown(command_window(command))
 
 
 def evidence(window: int | None) -> int | str:
@@ -75,7 +80,7 @@ def evidence(window: int | None) -> int | str:
 
 def recorded(row) -> int | None | str:
     """The window a seat's post row says it was raised with: a number, None for `off`, UNKNOWN when its reserve
-    event names none (raised before 0.34, so on Claude Code's default until raised again)."""
+    event names none, as with a direct `work reserve`."""
     for event in row.history:
         if event.get("move") == "reserve":
             value = (event.get("evidence") or {}).get("compact_window")
@@ -89,5 +94,5 @@ def recorded(row) -> int | None | str:
 
 def fleet_note(window: int | None | str) -> str:
     if window == UNKNOWN:
-        return "raised before compaction windows; retire and raise it again to apply its post's"
+        return "window not recorded"
     return shown(window)

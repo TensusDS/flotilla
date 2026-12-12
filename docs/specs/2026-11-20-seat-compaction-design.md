@@ -1,6 +1,6 @@
 # Seats compact early and carry their working memory across (issue #9, items 1 and 2)
 
-Status: design, 2026-11-20. Target release: 0.34.0.
+Status: design, 2026-11-20. Target release: 0.34.0. Updated for the 0.34.1 review.
 
 ## Why
 
@@ -23,8 +23,8 @@ concern is quality: frequent compaction must not leave seats forgetting what the
    - what flotilla already re-injects (the seat's name, post and the rows in its name: the SessionStart hook runs on
      every source, `compact` included, and the post text rides in the system prompt, which compaction keeps);
    - a compaction summary that flotilla steers with its own instructions (`PreCompact`);
-   - **a working note the seat keeps in the ledger**, on the row it works on or on its post row, re-injected verbatim
-     after compaction. This is the part that does not depend on the summary's quality.
+   - **working notes kept beside the ledger**. The seat sees whole notes after compaction, within the budget
+     in section 4. Their text does not depend on the summary's quality.
 3. **No turn exists only to acknowledge** (issue #9's item 2): a seat does not answer a message that asks nothing
    and gives no task, and starting up does not wake every live peer.
 
@@ -38,8 +38,7 @@ concern is quality: frequent compaction must not leave seats forgetting what the
 ## Anti-goals (a failure even if it works)
 
 - A seat stopped by Claude Code's compaction thrash breaker (below) because flotilla set the window too low.
-- A working note acting as instructions: it is data the seat wrote for itself, shown as such, and nobody else can
-  write it.
+- A working note acting as instructions or a note set by the person passing for the seat's own words.
 - flotilla reading a transcript or a compaction summary.
 - A note-writing habit that adds turns: every extra request re-reads the whole context, so a note rides on a move
   the seat makes anyway wherever possible.
@@ -79,9 +78,8 @@ in a scratch project (`claude -p` with `--settings` carrying `autoCompactWindow:
 - **A. Steered summary only.** PreCompact gives flotilla's checklist for the summary; SessionStart(compact) adds a
   line telling the seat to check its row and `git status`. Cheapest (1-2 days); quality is Claude Code's summary,
   better aimed.
-- **B. A plus a working note in the ledger** - **chosen by the person.** The seat writes a short note on its row at
-  moments it already makes a move; the note is re-injected verbatim after compaction. What the seat wrote survives
-  without loss, the orchestrator sees it when a seat dies, and full rotation can later hand it to a fresh seat.
+- **B. A plus working notes** - **chosen by the person.** The seat can write a short note with a move it
+  already makes. The log preserves the text for compaction and for the next owner if the seat dies.
 - Rejected: blocking compaction in PreCompact to make the seat write a note first (a hook cannot make the model act
   and then compact; a blocked compaction only lets the context grow); keeping Claude Code's summary from PostCompact
   (reading session content, against flotilla's policy, and nothing gained over A).
@@ -91,9 +89,8 @@ in a scratch project (`claude -p` with `--settings` carrying `autoCompactWindow:
 ### 1. The window, per post
 
 - A post's frontmatter may name `compact_window`: a whole number of tokens, or `off` for Claude Code's own default.
-  The shipped templates say `compact_window: 400000` for `orchestrator.md` and `200000` for every other post.
-- A post file that does not name it (a project whose posts predate this release) gets the same built-in defaults by
-  post name: 400k for the orchestrator post, 200k otherwise. The person turns it off with `off`.
+  The orchestrator template sets `compact_window: 400000`. The other templates use the built-in default.
+  A post that omits the setting gets 400k for the orchestrator and 200k otherwise.
 - **flotilla's floor is 150,000** (Claude Code's is 100,000): below it, ordinary tool output in a seat risks the
   thrash breaker. A lower value is refused when the posts are loaded, naming the floor and why.
 - **No ceiling is needed** (Q6, answered by the docs): Claude Code caps `autoCompactWindow` at the model's context
@@ -104,34 +101,32 @@ in a scratch project (`claude -p` with `--settings` carrying `autoCompactWindow:
   the window cannot reach it, and `spawn --lead` says so, with the command the person can type there
   (`/autocompact 400k`).
 - The dry run and the launch table show each seat's window, since `--settings` is hidden from the printed command.
-- The seat's post row records the window it was raised with, so `flotilla fleet` can name seats still on the 1M
-  window after an upgrade ("raised before compaction windows; raise it again to apply").
+- The reserve event records the launch window. `flotilla fleet` says "window not recorded" when the evidence
+  is missing. A direct `work reserve` can also produce such a row.
 
 ### 2. The working note
 
-- **A memo belongs to the session that wrote it** (builder check, Q1 and Q4 - my call). The latest memo of each
-  writer on each row is kept. The field `note` stays the wait's reason.
-- **Memos live in their own log beside the ledger** (`<state>/memos`, keyed by the project like the ledger), not as
-  row fields or ledger events (found while planning): a row's last update and last event drive the dropped-ball and
-  late-row clocks and a release's `settled_by`, so a note written as an event would reset a stalled row's age and
-  could hide what the last real move said. A memo changes no row's state, age or history. So a reviewer's
-  memo on a row it reads is its own, never the author's; nobody can write or overwrite another session's memo, which
-  keeps the anti-goal ("nobody else can write it") without an owner-only rule that `fix` could never pass.
-- **Size and shape** (Q2 - my call): at most 1,500 characters and 8 lines. Line breaks are allowed; every other
-  control or hidden character is refused (`core.text.has_hidden` with `\n` let through). Wherever a memo is shown it
-  is rendered as a quoted block - each line prefixed `  | ` under a header naming its writer and age - so no memo
-  line can pose as a `flotilla:` line of a hook or as an instruction.
-- **Writing it**: `flotilla work note <branch> --text '<note>'` on a row the caller owns or reads (`--memo` too:
-  a mover that records a wait keeps no note there; a `fix` on a row nobody reads yet makes the caller its reader);
-  `flotilla work note --post --text '<note>'` on the caller's post row (the orchestrator's note lives there: what it
-  leads, whom it waits on, what the person decided). The move changes no state and needs no `may` entry. Each note
-  replaces the caller's last one; the events keep the history.
-- **Riding on moves already made**: `work hand`, `work wait` and `work fix` take `--memo '<note>'`, written as the
-  caller's memo on that row, so the commonest note costs no extra request. The standalone command is for moments
-  with no move.
-- **Adoption** (Q4 - my call): the memos stay on the row with their writers' names. The heir sees them in
-  `work show` and, after its own compaction, under "left by <gone seat>" - never as its own. `work adopt` prints the
-  inherited memos to the orchestrator, which already sends the heir a letter; the letter says to read `work show`.
+- **Storage.** Each write appends a record to `<state>/memos/<repo key>.jsonl`. Replacing a note leaves
+  earlier text in the file until the person deletes it. A memo changes no row's state, age or history.
+  Logging a memo as a move would reset a stalled row's age and hide the last move from checks that rely on it.
+  The ledger field `note` stays the wait's reason.
+- **Writer.** Each record names the row or lead key, writer, text and time. New records also say whether the
+  census or `--as` identified the writer and whether the person set the note. Such notes are labelled "set by
+  the person". If the census lists multiple live sessions with the writer's name, writes are refused and
+  the hook withholds notes until the names are distinct.
+- **Size and shape.** A note holds at most 1,500 characters and 8 lines. New notes must contain visible text.
+  Line breaks are allowed. Hidden characters and leading combining marks are refused. Earlier notes remain
+  readable under the original storage rules. Every line is quoted with `  | ` so it cannot pose as hook output.
+- **Writing it.** Use `flotilla work note <branch> --text '<note>'` on an open row the caller owns or reads.
+  Use `flotilla work note --post --text '<note>'` for the seat's own note. Neither needs a `may` entry.
+- **Riding on moves.** Add `--memo '<note>'` to `work hand`, `work wait` or `work fix` on a row the caller
+  owns or reads. A `fix` on a row nobody reads yet makes the caller its reader. A caller who is only the
+  mover records a wait without a memo. An empty or disallowed memo causes the whole command to be refused.
+- **Adoption.** `work adopt` and the new owner's compaction hook look back through adoptions, newest first.
+  For each former owner they take the last note written at or before that adoption. If none qualifies, they
+  try the previous owner. Times must include a time zone. A note in the same second counts because the log
+  cannot distinguish which came first. A later reviewer note stays visible in `work show` but is never
+  inherited from that adoption.
 - **What a note holds** (the post templates say it): what is done, what is in flight, the next step, files touched
   and not yet committed, decisions and their reason, who the seat waits on. One to eight lines.
 - **When a seat is asked to write one**: with the hand, wait and fix moves; after a decision that changes the plan;
@@ -140,8 +135,8 @@ in a scratch project (`claude -p` with `--settings` carrying `autoCompactWindow:
   only in the templates would never reach an existing fleet. The habit and the no-acknowledgement rule (section 5)
   ride in the text every seat's system prompt carries (`launch.py`, beside `REFUSAL`) and in the `flotilla` skill;
   the templates add only what is particular to a post (the orchestrator's moments).
-- **Who reads it**: the owner after compaction (below); `work show <branch>`; the seat that adopts the row (`work
-  adopt` prints the memo it inherits); the orchestrator, through `work show`.
+- **Who reads it.** `flotilla work show <branch>` quotes the latest note from each writer. Section 4 describes
+  what the seat sees after compaction.
 
 ### 2a. The person's own session leading the fleet (`spawn --lead`)
 
@@ -166,12 +161,17 @@ leading name, instead of the ledger, and is re-shown after its compaction the sa
 
 ### 4. After compaction (`SessionStart`, source `compact`)
 
-- Besides what it prints today (identity, the rows in the seat's name), the hook prints, for a seat: a line saying
-  the session was compacted and that the notes below are data written earlier, to check against `git status` and
-  `flotilla work show` before acting; then its own memo on each open row it owns or reads and on its post row, and
-  under "left by <session>" the memos of a row it adopted - each as a quoted block with its age.
-- Kept short on purpose: what the hook prints after compaction counts toward the refill the thrash breaker watches.
-  Rows without a memo are listed by branch only.
+- Identity and notes come before the doctor, inherited moves and fleet list. The whole output is limited
+  to 10,000 characters. The hook tells the seat to check earlier notes against the tree and ledger.
+- The 4,000-character note budget includes headers, quote prefixes, newlines and the omission line. The
+  lead note always comes first when present because it has no branch for recovery. Post-row notes come
+  next. One fits alongside the lead note even at maximum size. Adoption can give a seat additional post
+  rows. The session's own notes on other open rows it owns or reads follow, then inherited notes. Each
+  group is ordered newest first. Only the owner sees "left by <session>" on an adopted row.
+- Notes are quoted whole. The hook names each omitted branch once, counts names that do not fit and points
+  to `flotilla work show <branch>`.
+- If the census or ledger fails, the hook still reports compaction. It tells a session that holds a post to
+  run `flotilla status`, then `flotilla work show <branch>`. A healthy session without a post gets no notice.
 
 ### 5. No acknowledgement turns
 
@@ -187,15 +187,14 @@ leading name, instead of the ledger, and is re-shown after its compaction the sa
 
 ### 6. Seats it does not reach yet
 
-The window applies from the next raise. The CHANGELOG and `flotilla fleet` say which live seats are on the old
-window, and that raising them again (retire, then spawn) applies it. flotilla does not retire anyone on its own.
+Changing a post's window takes effect the next time a seat is raised. Existing sessions keep their settings.
 
 ## What the person sees
 
-- In `flotilla spawn --dry-run`: each seat's compaction window (`compacts near 200k`).
-- In a seat: nothing new until its first compaction; then the seat carries on, its notes re-shown to it.
-- In `flotilla work show <branch>`: the row's latest working note.
-- In `flotilla fleet`: seats raised before this release, named as still on the old window.
+- The dry run and launch table show each seat's window (`compacts near 200k`).
+- After compaction the seat sees the notes selected in section 4.
+- `flotilla work show <branch>` quotes the latest working note from each writer.
+- `flotilla fleet` shows the recorded window, Claude Code's default for `off`, or "window not recorded".
 - Over days: a smaller context per request, so a slower draw on the plan's limits. Anthropic does not publish how
   cache reads weigh against limits, so the release promises the context size, not a number of days.
 

@@ -5,13 +5,15 @@ the seat wrote itself, shown back to it verbatim after each compaction. It lives
 event: a row's last event and its update time drive the dropped-ball and late-row clocks and a release's
 `settled_by`, so a note written there would reset a stalled row's age. A memo changes no row.
 
-Each memo belongs to the session that wrote it: the latest one per (row, writer) counts, and nobody can write
-another session's. It is data another session wrote, never instructions: wherever it is shown, every line is quoted.
+The latest memo per (row, writer) counts. A person at a terminal can set one for a seat with `--as`.
+Wherever a memo is shown, every line is quoted as data and a terminal assertion is labelled.
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import re
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -27,13 +29,15 @@ QUOTE = "  | "
 @dataclass(frozen=True)
 class Memo:
     row: str      # a ledger row id, or `lead:<name>` for a leading session with no post row
-    writer: str   # the session that wrote it
+    writer: str   # the seat whose note this is
     text: str
     at: str
+    via: str = ""  # earlier logs did not record how the writer was identified
+    by_person: bool = False
 
 
-def checked(text: str) -> str:
-    """The memo as it is stored, or MoveRefused naming the limit it breaks."""
+def _checked_stored(text: str) -> str:
+    """The original storage rules, so a stricter check on new notes never hides an earlier one."""
     text = (text or "").strip()
     if not text:
         raise MoveRefused("a working note says something: what is done, in flight and next")
@@ -49,21 +53,64 @@ def checked(text: str) -> str:
     return text
 
 
-def former_owners(row) -> list[str]:
+# Unicode Default_Ignorable_Code_Point, including ranges already refused by _checked_stored.
+# https://www.unicode.org/Public/17.0.0/ucd/DerivedCoreProperties.txt
+_DEFAULT_IGNORABLE = re.compile(
+    r"[\u00ad\u034f\u061c\u115f-\u1160\u17b4-\u17b5\u180b-\u180f\u200b-\u200f"
+    r"\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8"
+    r"\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff]"
+)
+
+
+def checked(text: str) -> str:
+    """Validate a new working note before writing it or making the move it rides on."""
+    text = _checked_stored(text)
+    for match in _DEFAULT_IGNORABLE.finditer(text):
+        ch = match.group()
+        # A presentation selector needs an adjacent base. A selector itself cannot be a base.
+        if ch in ("\ufe0e", "\ufe0f") and match.start():
+            base = text[match.start() - 1]
+            if not (base.isspace() or unicodedata.category(base).startswith("M") or _DEFAULT_IGNORABLE.fullmatch(base)):
+                continue
+        raise MoveRefused(f"a working note cannot contain the invisible mark U+{ord(ch):04X}")
+    for line in text.split("\n"):
+        content = line.lstrip(" ")
+        if content and unicodedata.category(content[0]).startswith("M"):
+            raise MoveRefused("a working note line cannot start with a combining mark")
+    return text
+
+
+def checked_for(actor, text: str) -> str:
+    if actor.name_count > 1:
+        raise MoveRefused(f"{actor.name_count} live sessions are named `{visible(actor.name)}`; "
+                          "give each a distinct name before writing a working note")
+    return checked(text)
+
+
+def former_owners(row) -> list[tuple[str, dt.datetime]]:
     """The owners a row was adopted from, the last first, as each adopt event names it (`evidence.from`): the
     `adopted_from` trail, `B <- A`, cannot be split when a project's own name pattern holds ` <- ` (review of
     3a6ffa2, minor 1)."""
-    named = [str((event.get("evidence") or {}).get("from") or "") for event in reversed(row.history or [])
-             if event.get("move") == "adopt"]
-    return [name for name in named if name]
+    owners = []
+    for event in reversed(row.history or []):
+        if event.get("move") != "adopt":
+            continue
+        name = (event.get("evidence") or {}).get("from")
+        at = _aware_time(event.get("at"))
+        if isinstance(name, str) and name and at is not None:
+            owners.append((name, at))
+    return owners
 
 
 def inherited(found: dict, row) -> Memo | None:
-    """The note the heir of an adopted row is shown: the last former owner's that left one - a seat that died before
-    it wrote a note does not hide the note of the one before it (review of 3a6ffa2, minor 2)."""
-    for name in former_owners(row):
-        if name != row.owner and (row.id, name) in found:
-            return found[(row.id, name)]
+    """Try each former owner's last note as of the adoption, newest adoption first."""
+    for name, cutoff in former_owners(row):
+        if name == row.owner:
+            continue
+        for memo in reversed(found.get((row.id, name), [])):
+            # Times have second precision. A note just after adoption in the same second is indistinguishable.
+            if dt.datetime.fromisoformat(memo.at) <= cutoff:
+                return memo
     return None
 
 
@@ -76,7 +123,8 @@ def _store(state_dir) -> LocalLogStore:
 
 
 def write(state_dir, repo_key: str, memo: Memo) -> None:
-    _store(state_dir).append(repo_key, {"row": memo.row, "writer": memo.writer, "text": memo.text, "at": memo.at})
+    _store(state_dir).append(repo_key, {"row": memo.row, "writer": memo.writer, "text": memo.text, "at": memo.at,
+                                       "via": memo.via, "by_person": memo.by_person})
 
 
 def _records(state_dir, repo_key: str) -> list:
@@ -96,31 +144,38 @@ def _records(state_dir, repo_key: str) -> list:
     return found
 
 
-def _aware(moment: str) -> bool:
+def _aware_time(moment: str | None) -> dt.datetime | None:
     try:
-        return dt.datetime.fromisoformat(moment).tzinfo is not None
+        at = dt.datetime.fromisoformat(moment)
+        return at if at.tzinfo is not None else None
     except (TypeError, ValueError):
-        return False
+        return None
 
 
-def latest(state_dir, repo_key: str) -> dict[tuple[str, str], Memo]:
-    """The last memo of each writer on each row; a record that cannot be read, has no time with its zone, or holds
-    text `checked` would refuse is left out, never raised."""
-    found: dict[tuple[str, str], Memo] = {}
+def history(state_dir, repo_key: str) -> dict[tuple[str, str], list[Memo]]:
+    """Memos in log order for each writer on each row; a record that cannot be read, has no time with its zone, or holds
+    text that breaks the original storage rules is left out, never raised."""
+    found: dict[tuple[str, str], list[Memo]] = {}
     for record in _records(state_dir, repo_key):
         if not isinstance(record, dict):
             continue
         fields = [record.get(key) for key in ("row", "writer", "text", "at")]
-        if not all(isinstance(value, str) for value in fields) or not _aware(fields[3]):
+        if not all(isinstance(value, str) for value in fields) or _aware_time(fields[3]) is None:
             continue
         try:
-            if checked(fields[2]) != fields[2]:
+            if _checked_stored(fields[2]) != fields[2]:
                 continue
         except MoveRefused:
             continue
-        memo = Memo(*fields)
-        found[(memo.row, memo.writer)] = memo
+        via = record.get("via")
+        memo = Memo(*fields, via=via if via in ("as", "census") else "",
+                    by_person=via == "as" and record.get("by_person") is True)
+        found.setdefault((memo.row, memo.writer), []).append(memo)
     return found
+
+
+def latest(state_dir, repo_key: str) -> dict[tuple[str, str], Memo]:
+    return {key: notes[-1] for key, notes in history(state_dir, repo_key).items()}
 
 
 def render(memo: Memo, *, label: str, now: dt.datetime) -> list[str]:
@@ -129,6 +184,8 @@ def render(memo: Memo, *, label: str, now: dt.datetime) -> list[str]:
     from flotilla.watch.render import age
     said = age(memo.at, now)
     when = said if said == "age unknown" else f"{said} ago"
+    if memo.by_person:
+        label += " (set by the person)"
     return [f"{visible(label)}, {when}:"] + [QUOTE + visible(line) for line in memo.text.split("\n")]
 
 
@@ -160,7 +217,7 @@ def may_keep(rows: dict, branch: str, name: str, *, move: str = ""):
 
 def note(ledger, actor, branch: str | None, *, text: str, post: bool) -> Memo:
     """Write the caller's working note: on a row it owns or reads, or (`post`) its seat-level note. It moves no row."""
-    text = checked(text)
+    text = checked_for(actor, text)
     rows = ledger.rows()
     if bool(branch) == bool(post):
         raise MoveRefused("name the branch the note is about, or --post for your seat-level note - one of them")
@@ -168,7 +225,7 @@ def note(ledger, actor, branch: str | None, *, text: str, post: bool) -> Memo:
         key = _post_key(rows, actor.name, actor.post.name if actor.post else "")
     else:
         key = may_keep(rows, branch, actor.name).id
-    memo = Memo(key, actor.name, text, ledger.now())
+    memo = Memo(key, actor.name, text, ledger.now(), actor.via, actor.by_person)
     write(ledger.state_dir, ledger.repo_key, memo)
     return memo
 
@@ -181,19 +238,79 @@ def for_session(state_dir, repo_key: str, rows: dict, name: str) -> list[tuple[s
     """(label, memo) for what a session should see of its notes: its own on each open row it owns or reads and on its
     post row (or lead key), and on an open row it owns the note a former owner left (`inherited`) - labelled as
     theirs. A reader's or a mover's note on the row is theirs alone (review of d0517a3, I3)."""
-    found = latest(state_dir, repo_key)
+    found = history(state_dir, repo_key)
     said: list[tuple[str, Memo]] = []
     for row in rows.values():
         if not row.is_open or name not in (row.owner, row.reader):
             continue
         seat = row.state == "reserved" and row.owner == name
-        mine = found.get((row.id, name))
-        if mine is not None:
-            said.append(("your seat note" if seat else f"your note on {row.branch}", mine))
+        notes = found.get((row.id, name))
+        if notes:
+            mine = notes[-1]
+            whose = "" if mine.by_person else "your "
+            said.append((whose + ("seat note" if seat else f"note on {row.branch}"), mine))
         left = inherited(found, row) if row.owner == name and not seat else None
         if left is not None:
             said.append((f"left by {left.writer} on {row.branch}", left))
-    lead = found.get((lead_key(name), name))
-    if lead is not None:
-        said.append(("your seat note", lead))
+    notes = found.get((lead_key(name), name))
+    if notes:
+        lead = notes[-1]
+        said.append(("seat note" if lead.by_person else "your seat note", lead))
     return said
+
+
+COMPACT_CHARS = 4000
+OMITTED = "Omitted notes on {} - run `flotilla work show <branch>`\n"
+
+
+def _omitted(branches: list[str], space: int) -> str:
+    """Drop whole names from the end until the list and the remaining count fit."""
+    total = len(branches)
+    size = len(OMITTED.format("")) + sum(map(len, branches)) + 2 * (total - 1)
+    while branches:
+        more = total - len(branches)
+        tail = f", {more} more" if more else ""
+        if size + len(tail) <= space:
+            return OMITTED.format(", ".join(branches) + tail)
+        size -= len(branches.pop()) + 2
+    return OMITTED.format("1 branch" if total == 1 else f"{total} branches")
+
+
+def compact_notes(said: list[tuple[str, Memo]], rows: dict, name: str, now: dt.datetime) -> tuple[str, bool]:
+    """Render whole notes in priority order. Return the text and whether it includes recovery instructions."""
+    # Only the lead note has no branch for recovery. Adoption can give a seat several post rows.
+    lead, posts, own, inherited_notes = [], [], [], []
+    for label, memo in said:
+        if memo.row == lead_key(name):
+            lead.append((label, memo, None))
+            continue
+        row = rows.get(memo.row)
+        if row is None:
+            continue
+        if memo.writer != name:
+            group = inherited_notes
+        elif row.state == "reserved":
+            group = posts
+        else:
+            group = own
+        group.append((label, memo, row.branch))
+    for group in (posts, own, inherited_notes):
+        group.sort(key=lambda item: dt.datetime.fromisoformat(item[1].at), reverse=True)
+
+    blocks = [("\n".join(render(memo, label=label, now=now)) + "\n", branch)
+              for label, memo, branch in lead + posts + own + inherited_notes]
+    if sum(len(text) for text, _ in blocks) <= COMPACT_CHARS:
+        return "".join(text for text, _ in blocks), False
+
+    # Reserve the count-only form first. Spend any space left after whole notes on branch names.
+    reserve = len(OMITTED.format(f"{len(blocks)} branches"))
+    remaining = COMPACT_CHARS
+    kept = []
+    omitted = {}
+    for text, branch in blocks:
+        if branch is None or len(text) + reserve <= remaining:
+            kept.append(text)
+            remaining -= len(text)
+        else:
+            omitted[visible(branch)] = None
+    return "".join(kept) + _omitted(list(omitted), remaining), True

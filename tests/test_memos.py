@@ -25,6 +25,26 @@ def test_checked_limits():
     assert memos.checked("\n".join("line" for _ in range(memos.MAX_LINES))).count("\n") == memos.MAX_LINES - 1
 
 
+@pytest.mark.parametrize("text", [
+    "a\u034fb", "a\ufe00b", "a\ufe0db", "a\U000e0100b", "a\U000e01efb",
+    "a\u17b4b", "a\u17b5b", "a\u180bb", "a\u180cb", "a\u180db", "a\u180fb",
+    "\ufe0eabc", "done\n\ufe0fnext", "a \ufe0eb", "a \ufe0fb",
+    "a\ufe0e\ufe0e", "a\ufe0f\ufe0f", "a\ufe0e\ufe0f", "a\ufe0f\ufe0e",
+    "a\u0301\ufe0e", "a\u093e\ufe0f", "a\u20dd\ufe0f",
+    "\u0301", "done\n  \u0301next", "done\n\u093efoo", "done\n  \u20ddfoo",
+])
+def test_memo_marks_refused_on_write_remain_readable(tmp_path, text):
+    memos.write(tmp_path, KEY, memo(text=text))  # stored by an earlier release
+    assert memos.latest(tmp_path, KEY)[("r1", "main session 1")].text == text
+    with pytest.raises(MoveRefused, match="working note"):
+        memos.checked(text)
+
+
+def test_memo_marks_after_a_base_and_emoji_presentation_are_allowed():
+    text = "cafe\u0301\n  \n  \u0915\u093e\nx\u20dd\n\u2764\ufe0e \u2764\ufe0f"
+    assert memos.checked(text) == text
+
+
 def test_latest_keeps_the_last_per_writer(tmp_path):
     memos.write(tmp_path, KEY, memo(text="first"))
     memos.write(tmp_path, KEY, memo(text="second"))
@@ -49,7 +69,7 @@ def test_latest_survives_a_torn_tail_and_an_unreadable_log(tmp_path):
 
 def test_a_record_of_the_wrong_shape_is_skipped(tmp_path):
     from flotilla.core.storage import LocalLogStore
-    LocalLogStore(tmp_path / "memos").append(KEY, {"row": "r1", "writer": 7, "text": "x", "at": "t"})
+    LocalLogStore(tmp_path / "memos").append(KEY, {"row": "r1", "writer": 7, "text": "x", "at": NOW.isoformat()})
     memos.write(tmp_path, KEY, memo(text="good"))
     assert list(memos.latest(tmp_path, KEY)) == [("r1", "main session 1")]
 
@@ -124,6 +144,21 @@ def test_memo_is_not_written_when_the_move_is_refused(tmp_path, monkeypatch):
     assert open_ledger(root).rows()["r1"].waiting_on == ""   # a bad memo refuses the whole command
 
 
+@pytest.mark.parametrize("args", [
+    ("note", "feat/x", "--text", "a\u034fb"),
+    ("wait", "feat/x", "--on", "the person", "--why", "q", "--memo", "done\n  \u0301next"),
+])
+def test_memo_marks_refuse_the_whole_command(tmp_path, monkeypatch, args):
+    from flotilla.ledger.commands import open_ledger
+    root, tree, code, out = handed_project(tmp_path, monkeypatch)
+    assert code == 0, out
+    ledger = open_ledger(root)
+    before = ledger.rows()
+    code, out = run_cli("work", *args, "--root", str(root), "--as", OWNER)
+    assert code == 2 and "working note" in out
+    assert ledger.rows() == before and state_memos(tmp_path) == {}
+
+
 def test_note_moves_nothing(tmp_path, monkeypatch):
     root, tree, code, out = handed_project(tmp_path, monkeypatch)
     from flotilla.ledger.commands import open_ledger
@@ -181,6 +216,7 @@ def test_adopt_prints_the_inherited_memos(tmp_path, monkeypatch):
     row, text = commands._adopt(ledger, actor(ledger, "orchestrator 1"), args)
     assert row.owner == "main session 2"
     assert f"left by {OWNER} on feat/x" in text and "  | next: answer the review" in text
+    assert "set by the person" in text
 
 
 # -- the review of 6b39f2f..d0517a3 --
@@ -234,25 +270,44 @@ def test_a_memo_that_cannot_be_written_keeps_the_moves_output(tmp_path, monkeypa
     assert code == 0 and "feat/x" in out and "working note was not written" in out
 
 
-def test_work_show_and_adopt_survive_a_damaged_memo_log(tmp_path, monkeypatch):
-    """I2: a row stays viewable, and an adoption already recorded is never reported refused."""
-    root, tree, code, out = handed_project(tmp_path, monkeypatch, memo="kept")
-    from flotilla.ledger.commands import open_ledger
-    key = open_ledger(root).repo_key
-    log = tmp_path / "state" / "memos" / f"{key}.jsonl"
-    log.write_text("{not json\n" + log.read_text(encoding="utf-8"), encoding="utf-8")
-    monkeypatch.setattr(memos, "latest", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("torn")))
-    code, out = run_cli("work", "show", "feat/x", "--root", str(root))
-    assert code == 0 and "history:" in out and "working notes could not be read" in out
+def show_and_adopt(root):
     from types import SimpleNamespace
     from fleetkit import session
     from flotilla.ledger import commands
     from ledgerkit import actor
-    ledger = open_ledger(root)
+    code, out = run_cli("work", "show", "feat/x", "--root", str(root))
+    assert code == 0 and "history:" in out
+    ledger = commands.open_ledger(root)
     ledger.census = lambda: [session("main session 2", "000002"), session("orchestrator 1", "000003")]
     row, text = commands._adopt(ledger, actor(ledger, "orchestrator 1"),
                                 SimpleNamespace(branch="feat/x", from_=None, to="main session 2"))
-    assert row.owner == "main session 2" and "working notes could not be read" in text
+    assert row.owner == "main session 2"
+    return out, text
+
+
+def test_work_show_and_adopt_survive_a_damaged_memo_log(tmp_path, monkeypatch):
+    from flotilla.ledger.commands import open_ledger
+    root, tree, code, out = handed_project(tmp_path, monkeypatch, memo="kept")
+    assert code == 0, out
+    key = open_ledger(root).repo_key
+    log = tmp_path / "state" / "memos" / f"{key}.jsonl"
+    log.write_text("{not json\n" + log.read_text(encoding="utf-8"), encoding="utf-8")
+    shown, adopted_text = show_and_adopt(root)
+    assert f"{OWNER}'s note" in shown and "  | kept" in shown
+    assert f"left by {OWNER} on feat/x" in adopted_text and "  | kept" in adopted_text
+
+
+def test_work_show_and_adopt_survive_a_memo_read_failure(tmp_path, monkeypatch):
+    """I2: a row stays viewable, and an adoption already recorded is never reported refused."""
+    root, tree, code, out = handed_project(tmp_path, monkeypatch, memo="kept")
+    assert code == 0, out
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("torn")
+
+    monkeypatch.setattr(memos, "_records", broken)
+    shown, adopted_text = show_and_adopt(root)
+    assert "working notes could not be read" in shown and "working notes could not be read" in adopted_text
 
 
 # -- the re-review of 76c078a --
@@ -325,9 +380,54 @@ def test_work_note_that_cannot_be_written_is_refused_plainly(tmp_path, monkeypat
 def adopted(row_id, *owners):
     """A row adopted from each of `owners` in turn, as steering.adopt records it (evidence `from`)."""
     from flotilla.ledger.model import Row
-    history = [{"move": "claim", "evidence": {}}] + [{"move": "adopt", "evidence": {"from": name}} for name in owners]
+    history = [{"move": "claim", "evidence": {}}]
+    history.extend({"move": "adopt", "at": NOW.isoformat(), "evidence": {"from": name}} for name in owners)
     trail = " <- ".join(reversed(owners))
     return Row(id=row_id, branch="feat/x", owner=OWNER, state="claimed", adopted_from=trail, history=history)
+
+
+def test_only_the_owner_inherits_on_an_adopted_row(tmp_path):
+    row = adopted("r1", "main session 7")
+    row.reader = READER
+    left = memo(writer="main session 7", text="handoff")
+    reading = memo(writer=READER, text="review")
+    for note in (left, reading):
+        memos.write(tmp_path, KEY, note)
+    rows = {row.id: row}
+    assert memos.for_session(tmp_path, KEY, rows, READER) == [("your note on feat/x", reading)]
+    assert memos.for_session(tmp_path, KEY, rows, OWNER) == [("left by main session 7 on feat/x", left)]
+
+
+@pytest.mark.parametrize("output", ["adopt", "compact"])
+def test_inheritance_stops_at_adoption_even_if_the_former_owner_returns_as_reader(tmp_path, output):
+    from types import SimpleNamespace
+    from flotilla.ledger.commands import _inherited_notes
+    row = adopted("r1", READER)
+    row.reader = READER
+    left = memo(writer=READER, text="handoff", at="2026-11-20T13:00:00+01:00")
+    reading = memo(writer=READER, text="review", at="2026-11-20T11:00:01-01:00")
+    for note in (memo(writer=READER, text="draft"), left, reading):
+        memos.write(tmp_path, KEY, note)
+    assert memos.on_row(tmp_path, KEY, row.id) == [reading]
+    rows = {row.id: row}
+    assert memos.for_session(tmp_path, KEY, rows, READER) == [("your note on feat/x", reading)]
+    if output == "compact":
+        assert memos.for_session(tmp_path, KEY, rows, OWNER) == [(f"left by {READER} on feat/x", left)]
+    else:
+        lines = _inherited_notes(SimpleNamespace(state_dir=tmp_path, repo_key=KEY), [row])
+        assert lines[1:] == ["  | handoff"]
+
+
+@pytest.mark.parametrize("cutoff", ["bad", None, "2026-11-20T12:00:00", "2026-11-20T12:00:00Z"])
+def test_fallback_uses_each_former_owners_own_adoption_time(tmp_path, cutoff):
+    row = adopted("r1", "main session 5", "main session 7")
+    row.history[-2]["at"] = "2026-11-20T11:55:00Z"
+    row.history[-1]["at"] = cutoff
+    left = memo(writer="main session 5", text="handoff")
+    memos.write(tmp_path, KEY, left)
+    memos.write(tmp_path, KEY, memo(writer="main session 5", text="late", at="2026-11-20T11:56:00Z"))
+    memos.write(tmp_path, KEY, memo(writer="main session 7", text="late", at="2026-11-20T12:01:00Z"))
+    assert memos.for_session(tmp_path, KEY, {row.id: row}, OWNER) == [("left by main session 5 on feat/x", left)]
 
 
 def test_the_last_former_owner_with_a_note_is_shown(tmp_path):
@@ -345,3 +445,87 @@ def test_a_former_owner_whose_name_holds_the_trail_mark(tmp_path):
     rows = {"r1": adopted("r1", "x <- 1")}
     memos.write(tmp_path, KEY, memo(writer="x <- 1", text="arrow"))
     assert [m.text for _, m in memos.for_session(tmp_path, KEY, rows, OWNER)] == ["arrow"]
+
+
+@pytest.mark.parametrize("move", ["hand", "wait", "fix"])
+@pytest.mark.parametrize("text", ["", "   "])
+def test_explicit_blank_memo_refuses_move(tmp_path, monkeypatch, move, text):
+    from flotilla.ledger.commands import open_ledger
+    if move == "hand":
+        root, tree, code, out = handed_project(tmp_path, monkeypatch, memo=text)
+        assert code == 2 and "working note" in out
+        assert open_ledger(root).rows()["r1"].state == "claimed"
+    else:
+        root, tree, code, out = handed_project(tmp_path, monkeypatch)
+        assert code == 0, out
+        ledger = open_ledger(root)
+        before = ledger.rows()
+        args = ["--as", READER] if move == "fix" else ["--as", OWNER, "--on", "the person"]
+        code, out = run_cli("work", move, "feat/x", "--root", str(root), "--why", "q", *args, "--memo", text)
+        assert code == 2 and "working note" in out
+        assert ledger.rows() == before
+    assert state_memos(tmp_path) == {}
+
+
+@pytest.mark.parametrize("terminal", [True, False])
+@pytest.mark.parametrize("move", ["note", "wait"])
+def test_duplicate_memo_writer_refused(tmp_path, monkeypatch, terminal, move):
+    import os
+    from watchkit import sess
+    from flotilla.ledger.commands import open_ledger
+    root, tree, code, out = handed_project(tmp_path, monkeypatch)
+    assert code == 0, out
+    ledger = open_ledger(root)
+    before = ledger.rows()
+    monkeypatch.delenv("FLOTILLA_NO_CENSUS")
+    sessions = [sess(OWNER, sid="first", pid=None if terminal else os.getpid()), sess(OWNER, sid="second")]
+    monkeypatch.setattr("flotilla.ledger.actor.read_census", lambda: sessions)
+    args = ["--as", OWNER] if terminal else []
+    command = ["work", move, "feat/x", "--root", str(root), *args]
+    if move == "wait":
+        command += ["--on", "the person", "--why", "q"]
+    code, out = run_cli(*command, "--text" if move == "note" else "--memo", "private")
+    assert code == 2 and "2 live sessions" in out
+    assert ledger.rows() == before and not state_memos(tmp_path)
+    if move == "wait":
+        assert run_cli(*command)[0] == 0
+
+
+@pytest.mark.parametrize("via, by_person", [("census", False), ("as", False), ("as", True)])
+@pytest.mark.parametrize("move", ["note", "wait"])
+def test_memo_provenance(tmp_path, monkeypatch, via, by_person, move):
+    import os
+    from watchkit import sess
+    root, tree, code, out = handed_project(tmp_path, monkeypatch)
+    assert code == 0, out
+    monkeypatch.delenv("FLOTILLA_NO_CENSUS")
+    sessions = [] if by_person else [sess(OWNER, pid=os.getpid())]
+    monkeypatch.setattr("flotilla.ledger.actor.read_census", lambda: sessions)
+    args = ["--as", OWNER] if via == "as" else []
+    args += ["--text", "kept"] if move == "note" else ["--on", "the person", "--why", "q", "--memo", "kept"]
+    code, out = run_cli("work", move, "feat/x", "--root", str(root), *args)
+    assert code == 0, out
+    written = state_memos(tmp_path)[("r1", OWNER)]
+    assert (written.via, written.by_person) == (via, by_person)
+    code, out = run_cli("work", "show", "feat/x", "--root", str(root))
+    assert code == 0 and "  | kept" in out
+    assert ("set by the person" in out) == by_person
+
+
+def test_legacy_memo_provenance_is_quiet(tmp_path):
+    from flotilla.core.storage import LocalLogStore
+    LocalLogStore(tmp_path / "memos").append(KEY, {"row": "r1", "writer": OWNER, "text": "old",
+                                                  "at": NOW.isoformat()})
+    old = memos.latest(tmp_path, KEY)[("r1", OWNER)]
+    assert old.via == "" and not old.by_person
+    assert memos.render(old, label="your note", now=NOW) == ["your note, 0 min ago:", "  | old"]
+
+
+@pytest.mark.parametrize("writer", [OWNER, READER])
+def test_compact_skips_a_missing_row_and_keeps_other_notes(writer):
+    from flotilla.ledger.model import Row
+    rows = {"r1": Row(id="r1", owner=OWNER, branch="feat/x", state="claimed")}
+    said = [("missing", memo(row="gone", writer=writer, text="stale")),
+            ("your note on feat/x", memo(text="kept"))]
+    body, omitted = memos.compact_notes(said, rows, OWNER, NOW)
+    assert "  | kept" in body and "stale" not in body and not omitted

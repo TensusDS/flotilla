@@ -56,7 +56,7 @@ def test_an_internal_error_is_said_not_raised(tmp_path, monkeypatch):
     assert "could not check this project" in out.getvalue() and "disk on fire" in out.getvalue()
 
 
-def test_hook_checks_fit_inside_the_declared_timeout(tmp_path, monkeypatch):
+def test_session_start_doctor_timeout_times_three_plus_margin_fits_declaration(tmp_path, monkeypatch):
     from flotilla import doctor, hooks
     declared = json.loads((ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]["SessionStart"][0]["hooks"][0]["timeout"]
     (tmp_path / ".flotilla").mkdir()
@@ -68,8 +68,7 @@ def test_hook_checks_fit_inside_the_declared_timeout(tmp_path, monkeypatch):
     monkeypatch.setattr(doctor, "collect", spy)
     hooks.run_hook("session-start", io.StringIO(json.dumps({"cwd": str(tmp_path)})), out=io.StringIO(),
                    gather=lambda root, sid: context(tmp_path, me=None))
-    # Three external calls (claude --version and the census in the doctor, the census for the context) plus a
-    # margin must finish before the kill.
+    # Check the allowance for three calls only. This does not time the hook.
     assert "timeout" in seen and seen["timeout"] * 3 + 2 <= declared
 
 
@@ -880,3 +879,206 @@ def test_a_memo_failure_after_compaction_costs_only_the_notes(tmp_path, monkeypa
     said = call("session-start", tmp_path, context(tmp_path, me=sess("main session 1"), rows_=waiting),
                 {"source": "compact"})
     assert "your working notes could not be read" in said and "inherited, and whose move it is" in said
+
+
+def test_duplicate_memo_writer_after_compaction(tmp_path):
+    from flotilla.ledger import memos
+    me = sess("main session 1")
+    ctx = context(tmp_path, me=me, sessions=[me, sess(me.name, sid="other")], rows_=rows(row()))
+    memos.write(tmp_path / "state", "repo", memos.Memo("r1", me.name, "private", NOW.isoformat()))
+    said = call("session-start", tmp_path, ctx, {"source": "compact"})
+    assert "this session was compacted" in said and "2 live sessions" in said
+    assert "your note" not in said and "private" not in said
+
+
+@pytest.mark.parametrize("by_person", [False, True])
+def test_memo_provenance_after_compaction(tmp_path, by_person):
+    from flotilla.ledger import memos
+    me = sess("main session 1")
+    ctx = context(tmp_path, me=me, rows_=rows(row()))
+    memos.write(tmp_path / "state", "repo", memos.Memo("r1", me.name, "kept", NOW.isoformat(),
+                                                       via="as", by_person=by_person))
+    said = call("session-start", tmp_path, ctx, {"source": "compact"})
+    assert "  | kept" in said
+    assert ("set by the person" in said) == by_person
+    assert ("your note on feat/x" in said) != by_person
+
+
+@pytest.mark.parametrize("census_down, ledger_down, name", [
+    (True, False, "main session 1"), (False, True, "main session 1"), (True, True, "main session 1"),
+    (False, False, "main session 1"), (False, False, "no-post"),
+])
+def test_compaction_recovery_through_gather(tmp_path, healthy, census_down, ledger_down, name):
+    from flotilla.core.census import CensusUnavailable
+    from flotilla.watch.context import gather
+    me = sess(name)
+    ledger = context(tmp_path, me=me).ledger
+
+    def census():
+        if census_down:
+            raise CensusUnavailable("census offline")
+        return [me]
+
+    def read_rows():
+        if ledger_down:
+            raise OSError("ledger offline")
+        return {}
+
+    ledger.rows = read_rows
+    ctx = gather(tmp_path, me.session_id, census=census, open_ledger=lambda root: ledger)
+    said = call("session-start", tmp_path, ctx, {"source": "compact"})
+    if census_down or ledger_down:
+        assert ("census offline" in said) == census_down
+        assert ("ledger offline" in said) == ledger_down
+        assert "no post matches" not in said
+        lines = [line for line in said.splitlines() if "this session was compacted" in line]
+        assert len(lines) == 1 and "if" in lines[0] and "post" in lines[0]
+        assert lines[0].index("flotilla status") < lines[0].index("flotilla work show <branch>")
+        assert call("pre-compact", tmp_path, ctx) == ""
+    else:
+        assert ("this session was compacted" in said) == (name == "main session 1")
+        assert "flotilla status" not in said
+
+
+def compact_notes(ctx, *notes):
+    from flotilla.ledger import memos
+    for note in notes:
+        memos.write(ctx.ledger.state_dir, ctx.ledger.repo_key, note)
+    out = io.StringIO()
+    hooks._compacted(ctx, out, NOW)
+    notice, body = out.getvalue().split("\n", 1)
+    assert "this session was compacted" in notice
+    assert len(body) <= 4000
+    return body
+
+
+@pytest.mark.parametrize("extra", [0, 1])
+def test_compact_exact_rendered_limit(tmp_path, extra):
+    from flotilla.ledger import memos
+    me = sess("main session 1")
+    items = [row(str(i), branch=f"feat/{i}") for i in range(3)]
+    ctx = context(tmp_path, me=me, rows_=rows(*items))
+    notes = [memos.Memo(item.id, me.name, "first\n" + "x" * 1400 + "\nlast", NOW.isoformat()) for item in items[:2]]
+
+    def block(note):
+        return "\n".join(memos.render(note, label=f"your note on feat/{note.row}", now=NOW)) + "\n"
+
+    first = "".join(map(block, notes))
+    tail = memos.Memo("2", me.name, "a\nb\nc\nd\ne\nf\ng\nh", NOW.isoformat())
+    padding = 4000 - len(first) - len(block(tail)) + extra
+    tail = memos.Memo("2", me.name, tail.text + "z" * padding, tail.at)
+    body = compact_notes(ctx, *notes, tail)
+    if extra:
+        assert body.startswith(first) and "  | a" not in body and "your note on feat/2" not in body
+        assert body.count("feat/2") == 1 and body.count("flotilla work show <branch>") == 1
+    else:
+        assert body == first + block(tail) and len(body) == 4000
+
+
+def test_compact_orders_own_then_inherited_by_instant(tmp_path):
+    from flotilla.ledger import memos
+    me = sess("main session 1")
+    prior = "main session 2"
+    history = [{"move": "adopt", "evidence": {"from": prior}, "at": NOW.isoformat()}]
+    ctx = context(tmp_path, me=me, rows_=rows(row("a", history=history), row("b", branch="feat/b", history=history),
+                                              row("c", branch="feat/c", reader=me.name, owner=prior)))
+    notes = [memos.Memo(key, writer, text, "2026-09-27T" + at) for key, writer, text, at in [
+        ("a", prior, "older inherited", "11:00:00Z"), ("b", prior, "newer inherited", "10:30:00-01:00"),
+        ("a", me.name, "owner", "10:00:00Z"), ("c", me.name, "reader", "09:30:00-01:00")]]
+    body = compact_notes(ctx, *notes)
+    assert [line for line in body.splitlines() if line.startswith("  | ")] == [
+        "  | reader", "  | owner", "  | newer inherited", "  | older inherited"]
+
+
+def test_compact_preserves_post_and_lead_and_counts_long_omitted_branches_once(tmp_path):
+    from flotilla.ledger import memos
+    me = sess("orchestrator 1")
+    prior = "orchestrator 2"
+    history = [{"move": "adopt", "evidence": {"from": prior}, "at": NOW.isoformat()}]
+    items = [row(str(i), owner=me.name, branch=f"feat/{i:03}-" + "x" * 190, history=history) for i in range(60)]
+    post = row("post", owner=me.name, state="reserved", branch="fleet/lead")
+    ctx = context(tmp_path, me=me, rows_=rows(*items, post))
+    notes = [memos.Memo(item.id, writer, "start\n" + "r" * 1480 + "\nend", NOW.isoformat())
+             for item in items for writer in (me.name, prior)]
+    for key, char in [("post", "p"), (memos.lead_key(me.name), "l")]:
+        notes.append(memos.Memo(key, me.name, char * 1500, "2026-09-26T01:00:00Z"))
+    body = compact_notes(ctx, *notes)
+    assert "p" * 1500 in body and "l" * 1500 in body
+    assert body.count("  | ") == 2 and body.count("flotilla work show <branch>") == 1
+    shown = sum(body.count(item.branch) for item in items)
+    assert 0 < shown < len(items) and all(body.count(item.branch) <= 1 for item in items)
+    assert f"{len(items) - shown} more" in body
+
+
+def test_compact_bounds_diagnostics_after_identity_and_whole_notes(tmp_path, monkeypatch):
+    from flotilla import doctor
+    from flotilla.ledger import memos
+    me = sess("main session 1")
+    ctx = context(tmp_path, me=me, sessions=[me, sess("peer" * 3000)], rows_=rows(row()))
+    note = memos.Memo("r1", me.name, "first\n" + "x" * 1480 + "\nlast", NOW.isoformat())
+    memos.write(ctx.ledger.state_dir, ctx.ledger.repo_key, note)
+    monkeypatch.setattr(doctor, "collect", lambda **kw: [doctor.Finding("bad", "large", "diagnostic" * 1500)])
+    said = call("session-start", tmp_path, ctx, {"source": "compact"})
+    assert len(said) <= 10_000
+    assert said.index("you are main session 1") < said.index("  | last\n") < said.index("diagnostic")
+    assert "  | first\n  | " + "x" * 1480 + "\n  | last\n" in said
+
+
+def test_compact_counts_a_branch_that_cannot_fit(tmp_path):
+    from flotilla.ledger import memos
+    me = sess("main session 1")
+    ctx = context(tmp_path, me=me, rows_=rows(row(branch="feat/" + "x" * 4000)))
+    body = compact_notes(ctx, memos.Memo("r1", me.name, "private", NOW.isoformat()))
+    assert body == "Omitted notes on 1 branch - run `flotilla work show <branch>`\n"
+    assert "private" not in body and "feat/" not in body
+
+
+def test_compact_lead_then_newest_post_when_adoption_gives_a_second_post(tmp_path):
+    from flotilla.ledger import memos
+    me = sess("orchestrator 1")
+    older = row("old", owner=me.name, state="reserved", branch="fleet/old")
+    newer = row("new", owner=me.name, state="reserved", branch="fleet/new", adopted_from="orchestrator 2")
+    ctx = context(tmp_path, me=me, rows_=rows(older, newer))
+    lead = "l" * memos.MAX_CHARS
+    post = "p" * memos.MAX_CHARS
+    body = compact_notes(ctx,
+                         memos.Memo(older.id, me.name, "x" * memos.MAX_CHARS, "2026-09-27T11:00:00Z"),
+                         memos.Memo(newer.id, me.name, post, "2026-09-27T10:30:00-01:00"),
+                         memos.Memo(memos.lead_key(me.name), me.name, lead, "2026-09-27T09:00:00Z"))
+    assert [line for line in body.splitlines() if line.startswith("  | ")] == ["  | " + lead, "  | " + post]
+    assert body.count(older.branch) == 1 and newer.branch not in body
+    assert "flotilla work show <branch>" in body
+
+
+@pytest.mark.parametrize("source", ["startup", "resume", "compact", "clear"])
+def test_port_warning_through_session_start(tmp_path, monkeypatch, healthy, capsys, source):
+    from test_ledger_cli import port_project, break_ledger_check
+    root, old, new = port_project(tmp_path, monkeypatch)
+    old.touch()
+    monkeypatch.setattr("flotilla.core.census.read_census", lambda **kw: [sess("main session 1", sid="s")])
+    payload = json.dumps({"cwd": str(root), "session_id": "s", "source": source})
+
+    def start():
+        out = io.StringIO()
+        assert hooks.run_hook("session-start", io.StringIO(payload), out=out, now=NOW) == 0
+        assert "you are main session 1" in out.getvalue()
+        assert "post unknown" not in out.getvalue()   # a failed check must not cost the hook its ledger
+        assert old.stem not in capsys.readouterr().err
+        return out.getvalue()
+
+    said = start()
+    if source in ("startup", "resume"):
+        assert old.stem in said and new.stem in said and str(tmp_path / "state") in said
+        assert "USER_MANUAL.md" in said and "nothing was moved" in said and "secret" not in said
+        with monkeypatch.context() as patch:
+            checked = break_ledger_check(patch, old)
+            assert old.stem not in start() and checked == [old]
+        assert "Only the person decides" in said
+        assert "A session must not rename or move these files" in said and "Only tell the person" in said
+    else:
+        assert old.stem not in said
+        with monkeypatch.context() as patch:
+            checked = break_ledger_check(patch, old)
+            assert old.stem not in start() and not checked
+    new.touch()
+    assert old.stem not in start()

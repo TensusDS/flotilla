@@ -362,7 +362,7 @@ def _print_raised(raised) -> None:
     for item in raised:
         address = f"claude attach {item.short_id}" if item.short_id else "no id yet"
         note = f"  ({item.note})" if item.note else ""
-        print(f"{item.seat.name}  {address}  {item.seat.tree}{note}")
+        print(f"{item.seat.name}  {address}  {item.seat.tree}  {compaction.shown(item.window)}{note}")
 
 
 def _leaders(ledger, sessions, listed: set) -> list[str]:

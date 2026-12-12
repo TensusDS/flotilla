@@ -7,6 +7,7 @@ for modules it does not use.
 from __future__ import annotations
 
 import argparse
+import sys
 
 from flotilla import __version__
 
@@ -117,7 +118,7 @@ def build_parser() -> argparse.ArgumentParser:
     wait.add_argument("--why", default="")
     wait.add_argument("--clear", action="store_true")
     for parser_ in (hand, fix, wait):
-        parser_.add_argument("--memo", default="", help="your working note on this row, written with the move")
+        parser_.add_argument("--memo", help="your working note on this row, written with the move")
     note = moves.add_parser("note", help="keep your working note on a row, or (--post) on your seat; moves nothing")
     note.add_argument("branch", nargs="?", default=None)
     note.add_argument("--text", required=True)
@@ -464,13 +465,18 @@ def main(argv: list[str]) -> int:
         return 0
     from flotilla.core import paths
     paths.ensure_private(paths.state_dir())
+    if args.command == "hook":
+        from flotilla.hooks import run_hook
+        return run_hook(args.event, sys.stdin)
+    from flotilla.core import repo
+    with repo.port_warnings(sys.stderr):
+        return _dispatch(args)
+
+
+def _dispatch(args) -> int:
     if args.command == "doctor":
         from flotilla.doctor import run_doctor
         return run_doctor(quiet=args.quiet)
-    if args.command == "hook":
-        import sys
-        from flotilla.hooks import run_hook
-        return run_hook(args.event, sys.stdin)
     if args.command == "onboard":
         from flotilla.onboard.commands import run_onboard
         return run_onboard(args)

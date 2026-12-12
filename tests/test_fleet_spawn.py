@@ -195,13 +195,17 @@ def test_a_refused_release_still_takes_back_git_and_keeps_the_first_cause(tmp_pa
     assert not (tmp_path / "app-main-1").exists() and git(root, "branch", "--list", "fleet/main-1") == ""
 
 
-def test_a_spawn_that_stops_partway_names_the_sessions_already_raised(tmp_path):
+def test_a_spawn_that_stops_partway_names_the_sessions_already_raised(tmp_path, capsys):
+    from flotilla.fleet.commands import _print_raised
     fake = FakeClaude(fail_on={"main session 1"})
     root, ledger, store = world(tmp_path, fake)
     with pytest.raises(spawn.SpawnStopped) as stopped:
         run(ledger, store, fake, {"main": 1, "review": 1})
     assert [item.seat.name for item in stopped.value.raised] == ["review session 1"]
     assert "not logged in" in str(stopped.value)
+    _print_raised(stopped.value.raised)
+    table = capsys.readouterr().out
+    assert "review session 1" in table and "compacts near 200k" in table and "main session 1" not in table
 
 
 def test_spawn_refuses_when_the_main_checkout_is_not_ready(tmp_path, monkeypatch):

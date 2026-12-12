@@ -38,6 +38,7 @@ class SpawnRefused(MoveRefused):
 class Raised:
     seat: launch.Seat
     short_id: str | None
+    window: int | None
     note: str = ""
 
 
@@ -462,6 +463,7 @@ def raise_seat(ledger, seat: launch.Seat, *, caller: str, census, wait: float = 
                               model=model)
     except launch.LaunchError as err:
         raise SpawnRefused(f"{seat.name} was not raised: {err}") from err
+    window = compaction.command_window(command)
     base = base or gitq.trunk_ref(ledger.root, ledger.trunk, run=ledger.run)
     if seat.tree.exists() or seat.tree.is_symlink():
         raise SpawnRefused(f"{seat.tree} already exists; {seat.name} was not raised and nothing there was touched")
@@ -486,7 +488,7 @@ def raise_seat(ledger, seat: launch.Seat, *, caller: str, census, wait: float = 
                            fields={"branch": seat.branch, "owner": seat.name, "tree": str(seat.tree),
                                    **(fields or {})},
                            evidence={"model": model or launch.model_for(profile, post),
-                                     "compact_window": compaction.evidence(compaction.window_for(post)),
+                                     "compact_window": compaction.evidence(window),
                                      **(evidence or {})})
     except MoveRefused as err:
         _take_back_git(ledger, seat)
@@ -510,15 +512,19 @@ def raise_seat(ledger, seat: launch.Seat, *, caller: str, census, wait: float = 
         if named == 1:
             _record_session(ledger, actor, row.id, found.session_id)
         if found.held_on is not None:   # listed with no process: Claude Code asks it something first (S3)
-            return Raised(seat, found.short_id, held_note(found, seat.name) + (f" ({problem})" if problem else ""))
-        return Raised(seat, found.short_id, f"{problem}, but the session is in the census" if problem else "")
+            note = held_note(found, seat.name) + (f" ({problem})" if problem else "")
+        else:
+            note = f"{problem}, but the session is in the census" if problem else ""
+        return Raised(seat, found.short_id, window, note)
     if problem and answered:
         raise _take_back(ledger, seat, actor, row.id, problem)
     if problem:
-        return Raised(seat, None, f"{problem}; the census could not be asked, so the tree and post row are kept: "
-                                  "check `claude agents` before launching again")
-    return Raised(seat, None, f"launched, not yet seen in the census after {wait:g} s: do not launch it again; "
-                              "check `claude agents`")
+        note = (f"{problem}; the census could not be asked, so the tree and post row are kept: "
+                "check `claude agents` before launching again")
+    else:
+        note = (f"launched, not yet seen in the census after {wait:g} s: do not launch it again; "
+                "check `claude agents`")
+    return Raised(seat, None, window, note)
 
 
 def spawn(ledger, counts: dict, *, census, store, caller: str, wait: float = 30.0, poll: float = 1.0,

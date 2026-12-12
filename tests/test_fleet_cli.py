@@ -648,8 +648,7 @@ def test_a_borrow_on_a_limited_model_is_refused(tmp_path, monkeypatch):
     assert code == 0 and "stopped on" not in out, out
 
 
-def test_the_fleet_names_each_seats_window_and_the_old_ones(tmp_path, monkeypatch):
-    """Seat compaction design 1 and 6: a seat raised before 0.34 keeps Claude Code's default until raised again."""
+def test_the_fleet_distinguishes_a_recorded_window_from_a_direct_reserve(tmp_path, monkeypatch):
     from fleetkit import FakeClaude
     from flotilla.fleet import spawn
     from flotilla.ledger.commands import open_ledger
@@ -663,7 +662,36 @@ def test_the_fleet_names_each_seats_window_and_the_old_ones(tmp_path, monkeypatc
     monkeypatch.setattr("flotilla.fleet.commands.census", fake.census)
     code, out = run_cli("fleet", "--root", str(root))
     assert code == 0 and "model opus, compacts near 200k" in out
-    from flotilla.fleet import compaction
-    monkeypatch.setattr(compaction, "recorded", lambda row: compaction.UNKNOWN)
+    code, out = run_cli("work", "reserve", "fleet/main-2", "--tree", str(tmp_path / "app-main-2"),
+                        "--root", str(root), "--as", "main session 2")
+    assert code == 0, out
     code, out = run_cli("fleet", "--root", str(root))
-    assert "raised before compaction windows; retire and raise it again" in out
+    assert code == 0 and "raised before compaction windows" not in out
+    assert "window not recorded" in next(line for line in out.splitlines() if line.startswith("main session 2 "))
+
+
+@pytest.mark.parametrize("borrowed, window, expected", [
+    (False, 321_000, "compacts near 321k"),
+    (True, 275_000, "compacts near 275k"),
+    (True, "off", "compacts at Claude Code's default"),
+])
+def test_spawn_table_shows_the_launched_window(tmp_path, monkeypatch, borrowed, window, expected):
+    import dataclasses
+    import json
+    from fleetkit import FakeClaude
+    from flotilla.fleet import commands
+    root = _borrow_world(tmp_path, monkeypatch, caller_name=None)
+    fake = FakeClaude()
+    ledger = commands.open_ledger(root)
+    ledger.run = fake
+    ledger.posts["main"] = dataclasses.replace(ledger.posts["main"], compact_window=window)
+    monkeypatch.setattr(commands, "open_ledger", lambda root: ledger)
+    monkeypatch.setattr(commands, "census", fake.census)
+    args = ["main", "--model", "fable", "--for", "q", "--task", "look"] if borrowed else ["-M", "1"]
+    code, out = run_cli("spawn", *args, "--root", str(root))
+    assert code == 0, out
+    command, = fake.launched
+    settings = json.loads(command[command.index("--settings") + 1]) if "--settings" in command else {}
+    assert settings.get("autoCompactWindow") == (None if window == "off" else window)
+    line, = [line for line in out.splitlines() if "claude attach" in line]
+    assert "main session 1" in line and expected in line

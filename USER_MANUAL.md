@@ -68,7 +68,23 @@ The CLI is `${CLAUDE_PLUGIN_ROOT}/bin/flotilla`. Every command takes `--help`.
 | judge | `walked --build <b> --steps "<what>" --saw "<what>"`, `broke --where "<where>" --saw "<what>"`, `unbroke --why "<why>"` |
 | orchestrator | `assign --reader "<session>"`, `hold --until <branch or session or "the person"> --why "<why>"`, `unhold`, `adopt --to "<session>"` (or `adopt --from "<gone session>" --to "<session>"` for all the work it owned), `urgent`, `walkable`, `release` |
 | the person | `approve` |
-| every session | `note <branch> --text "<note>"` on a row it owns or reads, `note --post --text "<note>"` for its seat; `--memo "<note>"` on `hand`, `wait` and `fix`. A working note moves no row; `work show` quotes a row's notes |
+| every session | `note <branch> --text '<note>'` on a row it owns or reads, `note --post --text '<note>'` for its seat or leading session |
+
+**Working notes**
+
+A note moves no row. `flotilla work show <branch>` quotes the latest note from each writer. Use single quotes
+around the text. Keep it to 1,500 characters and 8 lines. Replacing a note leaves the earlier text in the
+[working notes log](PRIVACY.md#what-it-stores-where-and-for-how-long).
+
+You can add `--memo '<note>'` to `hand`, `wait` or `fix` on a row you own or read. A `fix` on a row nobody reads
+yet makes you its reader, so you can include a note then. If you are only the mover, record the `wait` without
+`--memo`. This applies to a sender waiting for your approval on a row it neither owns nor reads. An empty or
+disallowed note causes the whole move to fail.
+
+If the census lists two live sessions with the same name, flotilla refuses notes under that name and withholds
+them after compaction. Give the sessions distinct names. When you set a note for a seat with `--as "<session>"`
+from a terminal outside a listed session, flotilla labels it "set by the person". An identified session using
+`--as` with its own name gets no such label.
 
 Worktrees and receipts:
 
@@ -176,13 +192,26 @@ not asked about again.
    keep, or your own words. `flotilla gc restore <entry or tree>` brings archived files back.
 6. **After a plugin update:** stand the fleet down, update, bring `.flotilla/posts/` up to the new templates, raise
    the fleet again.
-7. **Long-lived seats and their context:** every request a seat makes re-reads its whole context, so a seat compacts
-   near its post's window: 200k tokens, the orchestrator 400k. Set it in a post's frontmatter -
-   `compact_window: 300000` (at least 150000, below which Claude Code's compaction can thrash and stop the seat), or
-   `compact_window: off` for Claude Code's default (about 967k on a 1M model). It applies from a seat's next raise;
-   `flotilla fleet` names each seat's window and the seats raised before windows existed. A seat keeps a working
-   note on its row (`--memo`, `flotilla work note`), shown to it again after each compaction. When your own session
-   leads the fleet, type `/autocompact 400k` in it: flotilla does not launch it, so it cannot set its window.
+7. **Long-lived seats and their context.** Every request re-reads the seat's context. By default a seat compacts
+   near 200k tokens and the orchestrator near 400k. Set `compact_window: 300000` in a post's frontmatter to
+   change it. The minimum is 150000 to avoid repeated compactions that can stop the seat. Use
+   `compact_window: off` for Claude Code's default. Changes apply the next time you raise the seat.
+   `flotilla spawn` shows the window in both the dry run and the launch table. `flotilla fleet` shows the
+   recorded window or "window not recorded" if the post row has none. When your own session leads the fleet,
+   type `/autocompact 400k` in it. Only you can set its window.
+
+   **After compaction**, the seat gets about 4,000 characters of working notes. The lead note always comes
+   first when present. Notes on post rows come next. One always fits alongside the lead note. Adoption can
+   give a seat more than one post row. The seat then sees its own notes on other open rows it owns or reads,
+   followed by inherited notes. Each group starts with the newest note.
+
+   Only the current owner sees a note labelled "left by" a former owner. It is the last note that owner wrote
+   by the time of adoption. If they left none, flotilla checks earlier owners.
+
+   Notes are quoted whole. The hook names each omitted branch once and counts any names that do not fit.
+   Run `flotilla work show <branch>` to see the row's latest notes. If the census or ledger could not be read,
+   the hook still tells you the session was compacted. If you hold a post, run `flotilla status` to find your
+   branches, then `flotilla work show <branch>` for each one.
 
 ## Troubleshooting
 
@@ -227,3 +256,36 @@ not asked about again.
 
 Where to look when something is unclear: `flotilla work show <branch>` (a row's full history), `flotilla status`
 (the whole fleet), `/flotilla:doctor` (the machine), and the state directory `flotilla doctor` prints.
+
+### Remotes with a non-default port
+
+Since 0.34.1, the repository key includes a non-default port in the origin URL. For example,
+`ssh://git@host:2222/team/app.git` and `ssh://git@host:3333/team/app.git` now have separate ledgers.
+An omitted port, a default port and an address like `git@host:team/app.git` keep their old keys.
+The defaults are 22 for `ssh`, `git+ssh` and `ssh+git`, 443 for HTTPS, 80 for HTTP, 9418 for Git,
+21 for FTP and 990 for FTPS. For any other scheme, an explicit port is part of the key.
+
+If only the old ledger exists, commands that open the ledger and sessions that start or resume show both keys and
+the state directory. The old state may belong to another repository on the same host. flotilla copies and
+moves nothing. The warning stops once the new ledger exists.
+
+**Only the person decides whether to move state.** The person must do it by hand. A session must not rename or move
+these files. It should only tell the person about the warning.
+
+**Stand the fleet down first.** Let runs finish. Check that the old state belongs entirely to this repository.
+If it mixes projects or you are unsure, leave it alone. Otherwise back it up. Under the state directory in
+the warning, rename the following files and directories where present, replacing only the old key with the
+new one. Do not overwrite existing state.
+
+| What | Paths |
+|---|---|
+| Work and approvals, notes, event failures | `ledger/<key>.jsonl`, `memos/<key>.jsonl`, `events/<key>.jsonl` |
+| Reservation grants, guard overrides, watch breaks | `reservations/<key>.jsonl`, `guards/<key>.jsonl`, `watch/breaks/<key>.jsonl` |
+| Receipts and permission questions | `receipts/<key>/`, `broker/<key>/` |
+| Test measurements and answers | `measurements/<key>.toml`, `onboarding/<key>.json`, `organize/<key>.json` |
+| Collector decisions, schedule and cache | `gc/<key>.json`, `gc/<key>-due.json`, `gc/hashes-<key>.json` |
+
+Leave shared files in place. `lane/lane.jsonl`, `rig/rig.jsonl`, `fleet/projects.jsonl` and `override.json`
+hold records for multiple projects. Old runs stay under the old key and the fleet may get a new name.
+Leave the hashed notification records in `watch/shown/` and any Git worktrees in `organize/trees/<key>/`
+in place too. Check `flotilla status` before raising the fleet again.

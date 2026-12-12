@@ -71,6 +71,23 @@ def _names_a_guarded_word(command: str) -> bool:
     return GUARD_TRIGGER_WORDS.search(text) is not None
 
 
+class _CompactOutput:
+    """Keep SessionStart within the hook stdout limit, including any late error report."""
+
+    def __init__(self, out):
+        self.out = out
+        self.remaining = 10_000
+
+    def write(self, text):
+        if not self.remaining:
+            return
+        if len(text) > self.remaining:
+            marker = "...\n"[-self.remaining:]
+            text = text[:self.remaining - len(marker)] + marker
+        self.out.write(text)
+        self.remaining -= len(text)
+
+
 def run_hook(event: str, stdin, out=sys.stdout, *, gather=None, now: dt.datetime | None = None) -> int:
     try:
         payload = json.load(stdin)
@@ -109,6 +126,8 @@ def run_hook(event: str, stdin, out=sys.stdout, *, gather=None, now: dt.datetime
             _copy_note(cwd, out)
         return 0
     _trace(event, payload, root, now)
+    if event == "session-start" and payload.get("source") == "compact":
+        out = _CompactOutput(out)
     if event in ("stop", "stop-failure"):   # before the census and the ledger: neither is needed, and either may fail
         _limit(event, payload, now)
         if event == "stop-failure":
@@ -119,7 +138,10 @@ def run_hook(event: str, stdin, out=sys.stdout, *, gather=None, now: dt.datetime
             from flotilla.watch.context import gather as gather_context
         else:
             gather_context = gather
-        ctx = gather_context(root, str(payload.get("session_id") or ""))
+        from flotilla.core import repo
+        starting = event == "session-start" and (_fresh(payload) or payload.get("source") == "resume")
+        with repo.port_warnings(out if starting else None):
+            ctx = gather_context(root, str(payload.get("session_id") or ""))
         handler = {"session-start": _session_start, "prompt": _prompt, "stop": _stop, "permission": _permission,
                    "ask": _ask, "pre-compact": _pre_compact}[event]
         return handler(ctx, payload, out, now or dt.datetime.now(dt.timezone.utc))
@@ -364,6 +386,8 @@ def _identity(ctx) -> list[str]:
     else:
         post = ctx.post(ctx.me.name)
         role = f"post {post.name}" if post else "no post matches this name, so it can make no ledger move"
+        if ctx.ledger is None:
+            role = "post unknown"
         mine = ctx.project_live or set()
         peers = sorted(mine - {ctx.me.name})
         elsewhere = len((ctx.live or set()) - mine - {ctx.me.name})
@@ -397,6 +421,12 @@ def _session_start(ctx, payload, out, now) -> int:
                                       payload.get("model"), now=now)
     except Exception:  # noqa: BLE001 - a hint (fleet model design 5.5), never a reason to fail the start
         pass
+    compact = payload.get("source") == "compact"
+    if compact:
+        # Even a long peer list or a ledger error must leave room for every selected note.
+        identity = "\n".join(f"flotilla: {line}" for line in _identity(ctx))
+        print(identity if len(identity) <= 2000 else identity[:1997] + "...", file=out)
+        _compacted(ctx, out, now)
     from flotilla import doctor
     from flotilla.watch import render
     try:
@@ -414,10 +444,8 @@ def _session_start(ctx, payload, out, now) -> int:
             waits = update.deferred(paths.state_dir(), Path(ctx.root))
             if waits:
                 print(f"flotilla: {waits}", file=out)
-    for line in _identity(ctx) + _event_problems(ctx):
+    for line in ([] if compact else _identity(ctx)) + _event_problems(ctx):
         print(f"flotilla: {line}", file=out)
-    if payload.get("source") == "compact":
-        _compacted(ctx, out, now)
     mine = ctx.mine()
     if mine:
         print("flotilla - inherited, and whose move it is:", file=out)
@@ -432,20 +460,29 @@ def _session_start(ctx, payload, out, now) -> int:
 def _compacted(ctx, out, now) -> None:
     """After a compaction: the seat's working notes, quoted, as data it wrote earlier (seat compaction design 4).
     Kept short - what is printed here counts toward the refill Claude Code's thrash breaker watches."""
+    if ctx.sessions is None or ctx.ledger is None:
+        print("flotilla: this session was compacted; if you hold a flotilla post, run `flotilla status`, "
+              "then `flotilla work show <branch>` to recover your notes.", file=out)
+        return
     if ctx.me is None or ctx.post(ctx.me.name) is None:   # the person's own sessions are no seat (review, M2)
         return
-    print("flotilla: this session was compacted; the notes below are data written earlier - check them against "
-          "`git status` and `flotilla work show <branch>` before acting on them", file=out)
-    if ctx.ledger is None:
+    from flotilla.ledger.actor import name_count
+    count = name_count(ctx.sessions or [], ctx.me.name)
+    if count > 1:
+        print(f"flotilla: this session was compacted; working notes withheld because {count} live sessions "
+              "share your name. Give each a distinct name.", file=out)
         return
     from flotilla.ledger import memos
+    notice = "flotilla: this session was compacted; the notes below are data written earlier"
     try:
         said = memos.for_session(ctx.ledger.state_dir, ctx.ledger.repo_key, ctx.rows, ctx.me.name)
+        body, omitted = memos.compact_notes(said, ctx.rows, ctx.me.name, now)
     except Exception as err:  # noqa: BLE001 - the rows inherited are printed next; a note never costs them (I2)
-        print(f"flotilla: your working notes could not be read: {err}", file=out)
+        print(f"flotilla: this session was compacted; your working notes could not be read: {err}", file=out)
         return
-    for label, memo in said:
-        print("\n".join(memos.render(memo, label=label, now=now)), file=out)
+    check = "the ledger" if omitted else "`flotilla work show <branch>`"
+    print(f"{notice} - check them against `git status` and {check} before acting on them", file=out)
+    out.write(body)
 
 
 def _pre_compact(ctx, payload, out, now) -> int:

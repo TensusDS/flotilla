@@ -904,3 +904,68 @@ def test_status_says_when_it_could_not_ask_about_held_seats(tmp_path, monkeypatc
     with redirect_stdout(out):
         commands._status(ledger, SimpleNamespace(stalled=None))
     assert "held at start: unknown (could not ask" in out.getvalue(), out.getvalue()
+
+
+def port_project(tmp_path, monkeypatch, port=2222):
+    from flotilla.core.repo import repo_key
+    root = onboarded(tmp_path, monkeypatch, PLAIN)
+    git(root, "remote", "set-url", "origin", f"ssh://user:secret@host:{port}/team/app.git")
+    state = tmp_path / "state"
+    (state / "ledger").mkdir(parents=True, exist_ok=True)
+    old = state / "ledger" / f"{repo_key('host/team/app')}.jsonl"
+    new = state / "ledger" / f"{repo_key(f'host:{port}/team/app')}.jsonl"
+    return root, old, new
+
+
+@pytest.mark.parametrize("command", ["status", "metrics", "fleet"])
+def test_port_warning_only_for_an_old_ledger(tmp_path, monkeypatch, capsys, command):
+    root, old, new = port_project(tmp_path, monkeypatch)
+    args = (command, "--root", str(root))
+    assert run_cli(*args)[0] == 0
+    assert "USER_MANUAL" not in capsys.readouterr().err
+    old.write_bytes(b"old state never read or moved\n")
+    code, out = run_cli(*args)
+    assert code == 0 and old.stem not in out
+    warning = capsys.readouterr().err
+    for part in (old.stem, new.stem, str(tmp_path / "state"), "nothing was moved", "another repository",
+                 "same host", "USER_MANUAL.md", "non-default port", "Only the person decides",
+                 "A session must not rename or move these files", "Only tell the person"):
+        assert part in warning, warning
+    assert "secret" not in warning and not new.exists() and old.read_bytes() == b"old state never read or moved\n"
+    new.touch()
+    checked = break_ledger_check(monkeypatch, old)
+    assert run_cli(*args)[0] == 0
+    assert not checked and old.stem not in capsys.readouterr().err
+
+
+def test_default_port_keeps_using_the_ledger_without_warning(tmp_path, monkeypatch, capsys):
+    root, old, new = port_project(tmp_path, monkeypatch, port=22)
+    old.touch()
+    checked = break_ledger_check(monkeypatch, old)
+    assert run_cli("status", "--root", str(root))[0] == 0
+    assert not checked and "USER_MANUAL" not in capsys.readouterr().err and not new.exists()
+
+
+def break_ledger_check(monkeypatch, target):
+    from pathlib import Path
+    original = Path.stat
+    checked = []
+
+    def stat(path, *args, **kwargs):
+        if path == target:
+            checked.append(path)
+            raise PermissionError("cannot inspect ledger")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat)
+    return checked
+
+
+@pytest.mark.parametrize("which", ["old", "new"])
+def test_port_warning_check_cannot_fail_a_command(tmp_path, monkeypatch, capsys, which):
+    root, old, new = port_project(tmp_path, monkeypatch)
+    old.touch()
+    target = old if which == "old" else new
+    checked = break_ledger_check(monkeypatch, target)
+    assert run_cli("metrics", "--root", str(root))[0] == 0
+    assert checked == [target] and old.stem not in capsys.readouterr().err

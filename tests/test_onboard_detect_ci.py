@@ -89,6 +89,8 @@ def test_non_github_origin_never_calls_gh(tmp_path):
 
 def test_github_slug():
     assert ci.github_slug("github.com/Owner/app") == "Owner/app"
+    assert ci.github_slug("github.com:2222/Owner/app") == "Owner/app"
+    assert ci.github_slug("github.com:2222.example/Owner/app") is None
     assert ci.github_slug("gitlab.com/o/app") is None and ci.github_slug(None) is None
 
 

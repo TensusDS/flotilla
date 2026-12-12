@@ -303,3 +303,10 @@ def test_the_gc_skill_never_carries_out_own_words_without_the_persons_yes():
     words = text[text.index("## 3. Own words"):text.index("## 4. Restore")]
     assert "word for word" in words and "only on their yes" in words, words
     assert "any session can write" in words, words
+
+
+def test_working_notes_explain_who_can_set_a_note():
+    text = (ROOT / "skills" / "flotilla" / "SKILL.md").read_text(encoding="utf-8")
+    notes = text.split("## Working notes")[1].split("## ")[0]
+    assert "A note is yours alone" not in notes
+    assert "--as" in notes and "set by the person" in notes
