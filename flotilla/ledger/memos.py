@@ -243,3 +243,53 @@ def for_session(state_dir, repo_key: str, rows: dict, name: str) -> list[tuple[s
         lead = notes[-1]
         said.append(("seat note" if lead.by_person else "your seat note", lead))
     return said
+
+
+COMPACT_CHARS = 4000
+OMITTED = "Omitted notes on {} — run `flotilla work show <branch>`\n"
+
+
+def _omitted(branches: list[str], space: int) -> str:
+    """Drop whole names from the end until the list and the remaining count fit."""
+    total = len(branches)
+    size = len(OMITTED.format("")) + sum(map(len, branches)) + 2 * (total - 1)
+    while branches:
+        more = total - len(branches)
+        tail = f", {more} more" if more else ""
+        if size + len(tail) <= space:
+            return OMITTED.format(", ".join(branches) + tail)
+        size -= len(branches.pop()) + 2
+    return OMITTED.format("1 branch" if total == 1 else f"{total} branches")
+
+
+def compact_notes(said: list[tuple[str, Memo]], rows: dict, name: str, now: dt.datetime) -> tuple[str, bool]:
+    """Render whole notes in priority order. Return the text and whether it includes recovery instructions."""
+    # A seat holds at most one post row. Its note and a lead note both fit even at their maximum size.
+    seat, own, inherited_notes = [], [], []
+    for label, memo in said:
+        if memo.row == lead_key(name) or (memo.writer == name and rows[memo.row].state == "reserved"):
+            seat.append((label, memo))
+        elif memo.writer == name:
+            own.append((label, memo))
+        else:
+            inherited_notes.append((label, memo))
+    for group in (own, inherited_notes):
+        group.sort(key=lambda pair: dt.datetime.fromisoformat(pair[1].at), reverse=True)
+
+    blocks = [("\n".join(render(memo, label=label, now=now)) + "\n", memo.row)
+              for label, memo in seat + own + inherited_notes]
+    if sum(len(text) for text, _ in blocks) <= COMPACT_CHARS:
+        return "".join(text for text, _ in blocks), False
+
+    # Reserve the count-only form first. Spend any space left after whole notes on branch names.
+    reserve = len(OMITTED.format(f"{len(blocks)} branches"))
+    remaining = COMPACT_CHARS
+    kept = []
+    omitted = {}
+    for text, key in blocks:
+        if len(text) + reserve <= remaining:
+            kept.append(text)
+            remaining -= len(text)
+        else:
+            omitted[visible(rows[key].branch)] = None
+    return "".join(kept) + _omitted(list(omitted), remaining), True
