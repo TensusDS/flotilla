@@ -1062,6 +1062,7 @@ def test_port_warning_through_session_start(tmp_path, monkeypatch, healthy, caps
         out = io.StringIO()
         assert hooks.run_hook("session-start", io.StringIO(payload), out=out, now=NOW) == 0
         assert "you are main session 1" in out.getvalue()
+        assert "post unknown" not in out.getvalue()   # a failed check must not cost the hook its ledger
         assert old.stem not in capsys.readouterr().err
         return out.getvalue()
 

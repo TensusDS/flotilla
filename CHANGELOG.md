@@ -6,7 +6,7 @@ each change was made is in [docs/specs/2026-09-22-decisions-log.md](docs/specs/2
 ## 0.34.1 - 2026-12-12
 
 - **Remotes on a non-default port get a new repository key.** Repositories on different ports could share a ledger and approvals. If only the old ledger exists, flotilla warns you and shows both keys. Nothing is copied or moved. See [Remotes with a non-default port](USER_MANUAL.md#remotes-with-a-non-default-port).
-- **Working notes.** The command guard now keeps line breaks inside a single-quoted note, even when a line looks like a command.
+- **Working notes.** The command guard no longer splits a quoted multi-line note at its line breaks when the whole command is one `flotilla work note`, `hand`, `wait` or `fix`. Any other command is still judged line by line.
 - New notes reject invisible marks and lines that start with a combining mark. Earlier notes remain readable.
 - An empty `--memo` now stops the move. Seats are told to leave it off a wait on a row they neither own nor read.
 - If live sessions share a name, flotilla refuses notes under that name and withholds them after compaction until the names are distinct.
