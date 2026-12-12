@@ -246,7 +246,7 @@ def for_session(state_dir, repo_key: str, rows: dict, name: str) -> list[tuple[s
 
 
 COMPACT_CHARS = 4000
-OMITTED = "Omitted notes on {} — run `flotilla work show <branch>`\n"
+OMITTED = "Omitted notes on {} - run `flotilla work show <branch>`\n"
 
 
 def _omitted(branches: list[str], space: int) -> str:

@@ -125,7 +125,7 @@ def test_every_raise_path_gets_the_window_and_records_it(tmp_path, monkeypatch):
     assert retire.fleet_view(ledger, fake.census())[0]["window"] == 200_000
 
 
-def test_a_seat_raised_before_windows_reads_unknown(tmp_path, monkeypatch):
+def test_a_reserve_without_window_evidence_reads_unknown(tmp_path, monkeypatch):
     from flotilla.core import claude_state
     from fleetkit import FakeClaude
     import test_fleet_retire
@@ -135,7 +135,7 @@ def test_a_seat_raised_before_windows_reads_unknown(tmp_path, monkeypatch):
     row = next(iter(ledger.rows().values()))
     row.history[0]["evidence"] = {"model": "opus"}
     assert compaction.recorded(row) == compaction.UNKNOWN
-    assert "raised before compaction windows" in compaction.fleet_note(compaction.UNKNOWN)
+    assert compaction.fleet_note(compaction.UNKNOWN) == "window not recorded"
     assert compaction.fleet_note(None) == "compacts at Claude Code's default"
     assert compaction.fleet_note(200_000) == "compacts near 200k"
 
@@ -177,3 +177,16 @@ def test_the_first_prompt_does_not_wake_every_peer():
 def test_the_texts_ask_for_single_quotes():
     """Review M4: a backtick in double quotes is run by the shell, and a brace is refused by the guard."""
     assert "single quotes" in launch.WORKING_NOTES and "--memo '" in launch.WORKING_NOTES
+
+
+@pytest.mark.parametrize("source", ["prompt", "skill"])
+def test_memo_guidance_matches_row_permissions(source):
+    text = launch.WORKING_NOTES
+    if source == "skill":
+        skill = (Path(P.__file__).resolve().parent.parent / "skills" / "flotilla" / "SKILL.md").read_text(encoding="utf-8")
+        text = skill.split("## Working notes")[1].split("## ")[0]
+    text = " ".join(text.split())
+    assert "only on rows you own or read" in text
+    assert "`work fix` on a row nobody reads yet makes you its reader" in text
+    assert "If you are only the mover, record `work wait` without `--memo`" in text
+    assert "--memo '<note>'" in text and "single quotes" in text

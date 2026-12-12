@@ -157,12 +157,13 @@ REFUSAL = ("When a call is refused to you and only the person can allow it - aut
 #: Its context is compacted near its post's window; the note is what survives without loss.
 WORKING_NOTES = ("Keep a working note on the row you work on: what is done, what is in flight, the next step, the "
                  "files touched and not yet committed, the decisions you made and why, and whom you wait on - up to "
-                 "8 lines. Write it with the move you make anyway (`--memo '<note>'` on `work hand`, `work wait` and "
-                 "`work fix`), or with `flotilla work note <branch> --text '<note>'` after a decision that changes "
-                 "the plan; `--post` instead of a branch keeps your seat-level note. Put it in single quotes, with no "
-                 "backticks or braces: the shell runs a backtick and the guard refuses a brace. Not after every step. "
-                 "Your "
-                 "context is compacted as it grows, and flotilla shows you your notes again after each compaction.")
+                 "8 lines. Add `--memo '<note>'` to `work hand`, `work wait` or `work fix` only on rows you own or read. "
+                 "A `work fix` on a row nobody reads yet makes you its reader, so you can include the note then. "
+                 "If you are only the mover, record `work wait` without `--memo`. After a decision that changes the "
+                 "plan, use `flotilla work note <branch> --text '<note>'`. Use `--post` instead of a branch for your "
+                 "seat-level note. Put it in single quotes, with no backticks or braces: the shell runs a backtick "
+                 "and the guard refuses a brace. Not after every step. Your context is compacted as it grows, and "
+                 "flotilla shows you your notes again after each compaction.")
 
 #: Every seat (seat compaction design 5): each message wakes a session that re-reads its whole context.
 NO_ACKS = ("A message that asks nothing and gives you no task needs no reply: never send one only to acknowledge, "

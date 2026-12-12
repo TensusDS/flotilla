@@ -1029,5 +1029,5 @@ def test_compact_counts_a_branch_that_cannot_fit(tmp_path):
     me = sess("main session 1")
     ctx = context(tmp_path, me=me, rows_=rows(row(branch="feat/" + "x" * 4000)))
     body = compact_notes(ctx, memos.Memo("r1", me.name, "private", NOW.isoformat()))
-    assert "1 branch " in body and "flotilla work show <branch>" in body
+    assert body == "Omitted notes on 1 branch - run `flotilla work show <branch>`\n"
     assert "private" not in body and "feat/" not in body
