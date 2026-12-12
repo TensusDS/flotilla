@@ -14,6 +14,10 @@ fixed by a release, or found fixed - leaves its section for **Done** at the bott
   repository as `git@github.com:o/r`, yet now gets its own key and the warning; `github_slug` never recognised
   `ssh.github.com` (predates 0.34.1). *(checked 2026-12-12 on 0.34.1: still [P] - flotilla/core/repo.py:18,
   flotilla/onboard/detect_ci.py:91)*
+- **The session-start port-warning test pins a failed check through an unpinned phrase** (review of a604032):
+  `"post unknown" not in ...` stops protecting anything if `_identity` rewords it; also assert
+  `"ledger could not be read" not in ...`, a phrase another test pins. *(checked 2026-12-12 on 0.34.1: still [P] -
+  tests/test_hooks.py:1065, flotilla/hooks.py:390)*
 - **One forge reached two ways now gets two keys** (review of a1ccb7e): `ssh://git@host:2222/team/app` and
   `https://host/team/app` shared a key before 0.34.1 and no longer do. The safe direction; switching the origin
   between them shows the warning. *(checked 2026-12-12 on 0.34.1: open, design - flotilla/core/repo.py)*
