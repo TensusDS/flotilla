@@ -15,6 +15,9 @@ seat's system prompt and in the `flotilla` skill.
 
 **Spec:** `docs/specs/2026-11-20-seat-compaction-design.md`
 
+This is the original 0.34.0 plan. The [updated design](../../specs/2026-11-20-seat-compaction-design.md)
+covers the 0.34.1 changes to writer checks, inherited notes, hook output and missing window evidence.
+
 ## Global Constraints
 
 - Lowest supported Python is 3.11: no line break inside an f-string's braces.

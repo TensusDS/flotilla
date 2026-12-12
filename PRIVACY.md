@@ -1,6 +1,6 @@
 # Privacy policy
 
-Last updated: 2026-10-03. Applies to flotilla 0.7.0 and later.
+Last updated: 2026-12-12. Applies to flotilla 0.7.0 and later.
 
 flotilla is a Claude Code plugin that runs on your machine. It has no server, no account, no telemetry and no
 analytics, and its authors receive no data from it. The only network calls it makes are `git` to your repository's
@@ -30,11 +30,15 @@ its path.
 | What | Contents | Kept |
 | --- | --- | --- |
 | Work ledger | every move on a piece of work: who made it (a session name), the branch, commit ids, the reason a session gave, the evidence | until you delete it |
+| Working notes | row id or lead key, writer, text and time. New entries also record how flotilla identified the writer (the session census or `--as`) and whether you set the note for a seat | until you delete the project's note file |
 | Run receipts | which test tiers ran over which commit, their result, and the last lines a failing run printed | until you delete them |
 | Permission questions | who asked, when, the answer - and, while it waits, the call it asks about (a command, a file's new content) | the call: until the asking session has its answer or stops waiting (if that session was killed mid-wait, until flotilla next reads the queue); the rest: one day after the answer |
 | Override records | a command run with `FLOTILLA_GATE_OVERRIDE` and the reason given, with any `NAME=value` and URL password removed | until you delete them |
 | Fleet and lane state | seat names, which session leads, machine bookings for long runs | until you delete them |
 | Hook activity | per session id: which hook last ran and when, and whether it was told the opt-in is off | until you delete it |
+
+Working notes have their own append-only log under the state directory, `memos/<repo key>.jsonl`. Replacing a
+note leaves the earlier text on disk. Deleting the file removes all working notes for that project.
 
 The directory survives plugin updates and uninstalling on purpose, so a ledger is never lost by accident. To
 remove everything, delete it.
