@@ -434,6 +434,12 @@ def _compacted(ctx, out, now) -> None:
     Kept short - what is printed here counts toward the refill Claude Code's thrash breaker watches."""
     if ctx.me is None or ctx.post(ctx.me.name) is None:   # the person's own sessions are no seat (review, M2)
         return
+    from flotilla.ledger.actor import name_count
+    count = name_count(ctx.sessions or [], ctx.me.name)
+    if count > 1:
+        print(f"flotilla: this session was compacted; working notes withheld because {count} live sessions "
+              "share your name. Give each a distinct name.", file=out)
+        return
     print("flotilla: this session was compacted; the notes below are data written earlier - check them against "
           "`git status` and `flotilla work show <branch>` before acting on them", file=out)
     if ctx.ledger is None:

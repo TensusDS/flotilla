@@ -703,17 +703,17 @@ def run_ledger_command(args) -> int:
             print(f"noted: your working note ({len(written.text)} characters); it moves no row")
             return 0
         else:
-            memo = getattr(args, "memo", "")
-            if memo:   # checked before the move: a bad note, or one not the caller's to keep, refuses the command
+            memo = getattr(args, "memo", None)
+            if memo is not None:   # a bad note, or one not the caller's to keep, refuses the whole command
                 from flotilla.ledger import memos
-                memo = memos.checked(memo)
+                memo = memos.checked_for(caller, memo)
                 memos.may_keep(ledger.rows(), args.branch, caller.name, move=args.move)
             result = MOVES[args.move](ledger, caller, args)
-            if memo:
+            if memo is not None:
                 moved = result[0] if isinstance(result, tuple) else result
                 try:
                     memos.write(ledger.state_dir, ledger.repo_key,
-                                memos.Memo(moved.id, caller.name, memo, ledger.now()))
+                                memos.Memo(moved.id, caller.name, memo, ledger.now(), caller.via, caller.by_person))
                 except OSError as err:   # the move is recorded: its summary and letters still go out (review, M1)
                     print(f"note: the move is recorded; your working note was not written: {err}")
             if isinstance(result, tuple):

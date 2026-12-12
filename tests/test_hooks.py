@@ -880,3 +880,26 @@ def test_a_memo_failure_after_compaction_costs_only_the_notes(tmp_path, monkeypa
     said = call("session-start", tmp_path, context(tmp_path, me=sess("main session 1"), rows_=waiting),
                 {"source": "compact"})
     assert "your working notes could not be read" in said and "inherited, and whose move it is" in said
+
+
+def test_duplicate_memo_writer_after_compaction(tmp_path):
+    from flotilla.ledger import memos
+    me = sess("main session 1")
+    ctx = context(tmp_path, me=me, sessions=[me, sess(me.name, sid="other")], rows_=rows(row()))
+    memos.write(tmp_path / "state", "repo", memos.Memo("r1", me.name, "private", NOW.isoformat()))
+    said = call("session-start", tmp_path, ctx, {"source": "compact"})
+    assert "this session was compacted" in said and "2 live sessions" in said
+    assert "your note" not in said and "private" not in said
+
+
+@pytest.mark.parametrize("by_person", [False, True])
+def test_memo_provenance_after_compaction(tmp_path, by_person):
+    from flotilla.ledger import memos
+    me = sess("main session 1")
+    ctx = context(tmp_path, me=me, rows_=rows(row()))
+    memos.write(tmp_path / "state", "repo", memos.Memo("r1", me.name, "kept", NOW.isoformat(),
+                                                       via="as", by_person=by_person))
+    said = call("session-start", tmp_path, ctx, {"source": "compact"})
+    assert "  | kept" in said
+    assert ("set by the person" in said) == by_person
+    assert ("your note on feat/x" in said) != by_person

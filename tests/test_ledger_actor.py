@@ -64,14 +64,15 @@ def test_a_live_session_cannot_act_under_another_name():
 def test_as_records_who_really_called():
     outside = resolve_actor(POSTS, as_name="review session 1", census=lambda: [session("elsewhere", 99)],
                             parent_of={40: 1}.get, start_pid=40)
-    assert outside.caller.startswith("none")
+    assert outside.caller.startswith("none") and outside.by_person
 
     def broken():
         raise CensusUnavailable("`claude` is not on PATH")
-    assert resolve_actor(POSTS, as_name="review session 1", census=broken).caller.startswith("unknown")
+    unknown = resolve_actor(POSTS, as_name="review session 1", census=broken)
+    assert unknown.caller.startswith("unknown") and unknown.by_person
     same = resolve_actor(POSTS, as_name="main session 1", census=lambda: [session("main session 1", 20)],
                          parent_of={40: 20, 20: 1}.get, start_pid=40)
-    assert same.caller == "main session 1"
+    assert same.caller == "main session 1" and not same.by_person
 
 
 @pytest.mark.parametrize("how", ["outside any session", "census down", "census not asked"])

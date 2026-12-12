@@ -5,8 +5,8 @@ the seat wrote itself, shown back to it verbatim after each compaction. It lives
 event: a row's last event and its update time drive the dropped-ball and late-row clocks and a release's
 `settled_by`, so a note written there would reset a stalled row's age. A memo changes no row.
 
-Each memo belongs to the session that wrote it: the latest one per (row, writer) counts, and nobody can write
-another session's. It is data another session wrote, never instructions: wherever it is shown, every line is quoted.
+The latest memo per (row, writer) counts. A person at a terminal can set one for a seat with `--as`.
+Wherever a memo is shown, every line is quoted as data and a terminal assertion is labelled.
 """
 
 from __future__ import annotations
@@ -28,9 +28,11 @@ QUOTE = "  | "
 @dataclass(frozen=True)
 class Memo:
     row: str      # a ledger row id, or `lead:<name>` for a leading session with no post row
-    writer: str   # the session that wrote it
+    writer: str   # the seat whose note this is
     text: str
     at: str
+    via: str = ""  # earlier logs did not record how the writer was identified
+    by_person: bool = False
 
 
 def _checked_stored(text: str) -> str:
@@ -64,6 +66,13 @@ def checked(text: str) -> str:
     return text
 
 
+def checked_for(actor, text: str) -> str:
+    if actor.name_count > 1:
+        raise MoveRefused(f"{actor.name_count} live sessions are named `{visible(actor.name)}`; "
+                          "give each a distinct name before writing a working note")
+    return checked(text)
+
+
 def former_owners(row) -> list[str]:
     """The owners a row was adopted from, the last first, as each adopt event names it (`evidence.from`): the
     `adopted_from` trail, `B <- A`, cannot be split when a project's own name pattern holds ` <- ` (review of
@@ -91,7 +100,8 @@ def _store(state_dir) -> LocalLogStore:
 
 
 def write(state_dir, repo_key: str, memo: Memo) -> None:
-    _store(state_dir).append(repo_key, {"row": memo.row, "writer": memo.writer, "text": memo.text, "at": memo.at})
+    _store(state_dir).append(repo_key, {"row": memo.row, "writer": memo.writer, "text": memo.text, "at": memo.at,
+                                       "via": memo.via, "by_person": memo.by_person})
 
 
 def _records(state_dir, repo_key: str) -> list:
@@ -133,7 +143,9 @@ def latest(state_dir, repo_key: str) -> dict[tuple[str, str], Memo]:
                 continue
         except MoveRefused:
             continue
-        memo = Memo(*fields)
+        via = record.get("via")
+        memo = Memo(*fields, via=via if via in ("as", "census") else "",
+                    by_person=via == "as" and record.get("by_person") is True)
         found[(memo.row, memo.writer)] = memo
     return found
 
@@ -144,6 +156,8 @@ def render(memo: Memo, *, label: str, now: dt.datetime) -> list[str]:
     from flotilla.watch.render import age
     said = age(memo.at, now)
     when = said if said == "age unknown" else f"{said} ago"
+    if memo.by_person:
+        label += " (set by the person)"
     return [f"{visible(label)}, {when}:"] + [QUOTE + visible(line) for line in memo.text.split("\n")]
 
 
@@ -175,7 +189,7 @@ def may_keep(rows: dict, branch: str, name: str, *, move: str = ""):
 
 def note(ledger, actor, branch: str | None, *, text: str, post: bool) -> Memo:
     """Write the caller's working note: on a row it owns or reads, or (`post`) its seat-level note. It moves no row."""
-    text = checked(text)
+    text = checked_for(actor, text)
     rows = ledger.rows()
     if bool(branch) == bool(post):
         raise MoveRefused("name the branch the note is about, or --post for your seat-level note - one of them")
@@ -183,7 +197,7 @@ def note(ledger, actor, branch: str | None, *, text: str, post: bool) -> Memo:
         key = _post_key(rows, actor.name, actor.post.name if actor.post else "")
     else:
         key = may_keep(rows, branch, actor.name).id
-    memo = Memo(key, actor.name, text, ledger.now())
+    memo = Memo(key, actor.name, text, ledger.now(), actor.via, actor.by_person)
     write(ledger.state_dir, ledger.repo_key, memo)
     return memo
 
@@ -204,11 +218,12 @@ def for_session(state_dir, repo_key: str, rows: dict, name: str) -> list[tuple[s
         seat = row.state == "reserved" and row.owner == name
         mine = found.get((row.id, name))
         if mine is not None:
-            said.append(("your seat note" if seat else f"your note on {row.branch}", mine))
+            whose = "" if mine.by_person else "your "
+            said.append((whose + ("seat note" if seat else f"note on {row.branch}"), mine))
         left = inherited(found, row) if row.owner == name and not seat else None
         if left is not None:
             said.append((f"left by {left.writer} on {row.branch}", left))
     lead = found.get((lead_key(name), name))
     if lead is not None:
-        said.append(("your seat note", lead))
+        said.append(("seat note" if lead.by_person else "your seat note", lead))
     return said

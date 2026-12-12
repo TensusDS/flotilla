@@ -212,6 +212,7 @@ def test_adopt_prints_the_inherited_memos(tmp_path, monkeypatch):
     row, text = commands._adopt(ledger, actor(ledger, "orchestrator 1"), args)
     assert row.owner == "main session 2"
     assert f"left by {OWNER} on feat/x" in text and "  | next: answer the review" in text
+    assert "set by the person" in text
 
 
 # -- the review of 6b39f2f..d0517a3 --
@@ -376,3 +377,77 @@ def test_a_former_owner_whose_name_holds_the_trail_mark(tmp_path):
     rows = {"r1": adopted("r1", "x <- 1")}
     memos.write(tmp_path, KEY, memo(writer="x <- 1", text="arrow"))
     assert [m.text for _, m in memos.for_session(tmp_path, KEY, rows, OWNER)] == ["arrow"]
+
+
+@pytest.mark.parametrize("move", ["hand", "wait", "fix"])
+@pytest.mark.parametrize("text", ["", "   "])
+def test_explicit_blank_memo_refuses_move(tmp_path, monkeypatch, move, text):
+    from flotilla.ledger.commands import open_ledger
+    if move == "hand":
+        root, tree, code, out = handed_project(tmp_path, monkeypatch, memo=text)
+        assert code == 2 and "working note" in out
+        assert open_ledger(root).rows()["r1"].state == "claimed"
+    else:
+        root, tree, code, out = handed_project(tmp_path, monkeypatch)
+        assert code == 0, out
+        ledger = open_ledger(root)
+        before = ledger.rows()
+        args = ["--as", READER] if move == "fix" else ["--as", OWNER, "--on", "the person"]
+        code, out = run_cli("work", move, "feat/x", "--root", str(root), "--why", "q", *args, "--memo", text)
+        assert code == 2 and "working note" in out
+        assert ledger.rows() == before
+    assert state_memos(tmp_path) == {}
+
+
+@pytest.mark.parametrize("terminal", [True, False])
+@pytest.mark.parametrize("move", ["note", "wait"])
+def test_duplicate_memo_writer_refused(tmp_path, monkeypatch, terminal, move):
+    import os
+    from watchkit import sess
+    from flotilla.ledger.commands import open_ledger
+    root, tree, code, out = handed_project(tmp_path, monkeypatch)
+    assert code == 0, out
+    ledger = open_ledger(root)
+    before = ledger.rows()
+    monkeypatch.delenv("FLOTILLA_NO_CENSUS")
+    sessions = [sess(OWNER, sid="first", pid=None if terminal else os.getpid()), sess(OWNER, sid="second")]
+    monkeypatch.setattr("flotilla.ledger.actor.read_census", lambda: sessions)
+    args = ["--as", OWNER] if terminal else []
+    command = ["work", move, "feat/x", "--root", str(root), *args]
+    if move == "wait":
+        command += ["--on", "the person", "--why", "q"]
+    code, out = run_cli(*command, "--text" if move == "note" else "--memo", "private")
+    assert code == 2 and "2 live sessions" in out
+    assert ledger.rows() == before and not state_memos(tmp_path)
+    if move == "wait":
+        assert run_cli(*command)[0] == 0
+
+
+@pytest.mark.parametrize("via, by_person", [("census", False), ("as", False), ("as", True)])
+@pytest.mark.parametrize("move", ["note", "wait"])
+def test_memo_provenance(tmp_path, monkeypatch, via, by_person, move):
+    import os
+    from watchkit import sess
+    root, tree, code, out = handed_project(tmp_path, monkeypatch)
+    assert code == 0, out
+    monkeypatch.delenv("FLOTILLA_NO_CENSUS")
+    sessions = [] if by_person else [sess(OWNER, pid=os.getpid())]
+    monkeypatch.setattr("flotilla.ledger.actor.read_census", lambda: sessions)
+    args = ["--as", OWNER] if via == "as" else []
+    args += ["--text", "kept"] if move == "note" else ["--on", "the person", "--why", "q", "--memo", "kept"]
+    code, out = run_cli("work", move, "feat/x", "--root", str(root), *args)
+    assert code == 0, out
+    written = state_memos(tmp_path)[("r1", OWNER)]
+    assert (written.via, written.by_person) == (via, by_person)
+    code, out = run_cli("work", "show", "feat/x", "--root", str(root))
+    assert code == 0 and "  | kept" in out
+    assert ("set by the person" in out) == by_person
+
+
+def test_legacy_memo_provenance_is_quiet(tmp_path):
+    from flotilla.core.storage import LocalLogStore
+    LocalLogStore(tmp_path / "memos").append(KEY, {"row": "r1", "writer": OWNER, "text": "old",
+                                                  "at": NOW.isoformat()})
+    old = memos.latest(tmp_path, KEY)[("r1", OWNER)]
+    assert old.via == "" and not old.by_person
+    assert memos.render(old, label="your note", now=NOW) == ["your note, 0 min ago:", "  | old"]

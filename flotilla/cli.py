@@ -117,7 +117,7 @@ def build_parser() -> argparse.ArgumentParser:
     wait.add_argument("--why", default="")
     wait.add_argument("--clear", action="store_true")
     for parser_ in (hand, fix, wait):
-        parser_.add_argument("--memo", default="", help="your working note on this row, written with the move")
+        parser_.add_argument("--memo", help="your working note on this row, written with the move")
     note = moves.add_parser("note", help="keep your working note on a row, or (--post) on your seat; moves nothing")
     note.add_argument("branch", nargs="?", default=None)
     note.add_argument("--text", required=True)

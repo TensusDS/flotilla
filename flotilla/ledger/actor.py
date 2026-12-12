@@ -31,6 +31,13 @@ class Actor:
     post: Post | None
     via: str
     caller: str = ""
+    name_count: int = 0
+    by_person: bool = False
+
+
+def name_count(sessions, name: str) -> int:
+    # This census detects concurrent namesakes only. It cannot detect later reuse of a seat name.
+    return sum(session.name == name for session in sessions)
 
 
 def _post(posts: dict, name: str) -> Post | None:
@@ -55,13 +62,13 @@ def resolve_actor(posts: dict, *, as_name: str | None = None, census=None, paren
         if not as_name:
             raise ActorUnknown(f"{NO_CENSUS} is set, so the calling session is not asked; pass --as <session name>")
         _named_by_a_person(as_name, f"{NO_CENSUS} is set")
-        return Actor(as_name, _post(posts, as_name), "as", f"unknown: {NO_CENSUS} is set")
+        return Actor(as_name, _post(posts, as_name), "as", f"unknown: {NO_CENSUS} is set", by_person=True)
     try:
         sessions = (census or read_census)()
     except CensusUnavailable as err:
         if as_name:
             _named_by_a_person(as_name, f"the census could not be asked: {err}")
-            return Actor(as_name, _post(posts, as_name), "as", f"unknown: {err}")
+            return Actor(as_name, _post(posts, as_name), "as", f"unknown: {err}", by_person=True)
         raise ActorUnknown(f"could not identify the calling session: {err}; pass --as <session name>") from err
     found = None
     if sessions:
@@ -75,11 +82,12 @@ def resolve_actor(posts: dict, *, as_name: str | None = None, census=None, paren
             raise ActorMismatch(f"this process runs inside `{real}`, which cannot act as `{as_name}`")
         if not real:
             _named_by_a_person(as_name, "this process is inside no session the census lists")
-        return Actor(as_name, _post(posts, as_name), "as", real or "none: not inside a session the census lists")
+        return Actor(as_name, _post(posts, as_name), "as", real or "none: not inside a session the census lists",
+                     name_count=name_count(sessions, as_name), by_person=not real)
     if not real:
         raise ActorUnknown("this process is not inside a Claude Code session the census lists; "
                            "pass --as <session name>")
-    return Actor(real, _post(posts, real), "census", real)
+    return Actor(real, _post(posts, real), "census", real, name_count=name_count(sessions, real))
 
 
 def require_may(actor: Actor, move: str, posts: dict) -> None:
