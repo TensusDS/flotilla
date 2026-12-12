@@ -138,7 +138,10 @@ def run_hook(event: str, stdin, out=sys.stdout, *, gather=None, now: dt.datetime
             from flotilla.watch.context import gather as gather_context
         else:
             gather_context = gather
-        ctx = gather_context(root, str(payload.get("session_id") or ""))
+        from flotilla.core import repo
+        starting = event == "session-start" and (_fresh(payload) or payload.get("source") == "resume")
+        with repo.port_warnings(out if starting else None):
+            ctx = gather_context(root, str(payload.get("session_id") or ""))
         handler = {"session-start": _session_start, "prompt": _prompt, "stop": _stop, "permission": _permission,
                    "ask": _ask, "pre-compact": _pre_compact}[event]
         return handler(ctx, payload, out, now or dt.datetime.now(dt.timezone.utc))

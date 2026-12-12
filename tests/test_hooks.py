@@ -1048,3 +1048,34 @@ def test_compact_lead_then_newest_post_when_adoption_gives_a_second_post(tmp_pat
     assert [line for line in body.splitlines() if line.startswith("  | ")] == ["  | " + lead, "  | " + post]
     assert body.count(older.branch) == 1 and newer.branch not in body
     assert "flotilla work show <branch>" in body
+
+
+@pytest.mark.parametrize("source", ["startup", "resume", "compact", "clear"])
+def test_port_warning_through_session_start(tmp_path, monkeypatch, healthy, capsys, source):
+    from test_ledger_cli import port_project, break_old_ledger_check
+    root, old, new = port_project(tmp_path, monkeypatch)
+    old.touch()
+    monkeypatch.setattr("flotilla.core.census.read_census", lambda **kw: [sess("main session 1", sid="s")])
+    payload = json.dumps({"cwd": str(root), "session_id": "s", "source": source})
+
+    def start():
+        out = io.StringIO()
+        assert hooks.run_hook("session-start", io.StringIO(payload), out=out, now=NOW) == 0
+        assert "you are main session 1" in out.getvalue()
+        assert old.stem not in capsys.readouterr().err
+        return out.getvalue()
+
+    said = start()
+    if source in ("startup", "resume"):
+        assert old.stem in said and new.stem in said and str(tmp_path / "state") in said
+        assert "USER_MANUAL.md" in said and "nothing was moved" in said and "secret" not in said
+        with monkeypatch.context() as patch:
+            checked = break_old_ledger_check(patch, old)
+            assert old.stem not in start() and checked
+    else:
+        assert old.stem not in said
+        with monkeypatch.context() as patch:
+            checked = break_old_ledger_check(patch, old)
+            assert old.stem not in start() and not checked
+    new.touch()
+    assert old.stem not in start()

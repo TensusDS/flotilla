@@ -103,3 +103,39 @@ def test_linked_worktree_without_origin_shares_the_key(tmp_path):
     tree = tmp_path / "lone-w"
     git("worktree", "add", "-q", "-b", "w", str(tree), cwd=lone)
     assert repo.identify(tree).key == repo.identify(lone).key
+
+
+@pytest.mark.parametrize("scheme, default", [
+    ("ssh", 22), ("git+ssh", 22), ("ssh+git", 22), ("https", 443), ("http", 80), ("git", 9418),
+    ("ftp", 21), ("ftps", 990),
+])
+def test_origin_only_non_default_ports_change_the_key(checkout, scheme, default):
+    old = repo.repo_key("host/team/app")
+    for port in ("", f":{default}", f":0{default}", ":2222", ":3333"):
+        url = f"{scheme.upper()}://user:password@HOST{port}/team/app.git/"
+        git("remote", "set-url", "origin", url, cwd=checkout)
+        expected = f"host{port}/team/app" if port in (":2222", ":3333") else "host/team/app"
+        assert repo.normalize_origin(url) == expected
+        ident = repo.identify(checkout)
+        assert ident.key == repo.repo_key(expected)
+        assert ident.old_key == (old if port in (":2222", ":3333") else None)
+    assert repo.repo_key(repo.normalize_origin("git@host:team/app.git")) == old
+    assert repo.normalize_origin("git@host:2222/team/app.git") == "host/2222/team/app"
+
+
+def test_ports_separate_safe_state_paths_even_when_the_slug_is_truncated(tmp_path):
+    import re
+    from flotilla.core.storage import LocalLogStore
+    from flotilla.broker.queue import folder
+    store = LocalLogStore(tmp_path / "ledger")
+    keys = []
+    for port in (2222, 3333):
+        origin = f"ssh://git@{'h' * 63}.example:{port}/team/../app.git"
+        key = repo.repo_key(repo.normalize_origin(origin))
+        assert re.fullmatch(r"[a-z0-9-]+", key)
+        assert folder(tmp_path, key).parent == tmp_path / "broker"
+        store.append(key, {"port": port})
+        keys.append(key)
+    assert keys[0] != keys[1]
+    assert store.read(keys[0]).records == [{"port": 2222}]
+    assert store.read(keys[1]).records == [{"port": 3333}]

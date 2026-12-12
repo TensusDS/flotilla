@@ -7,6 +7,7 @@ for modules it does not use.
 from __future__ import annotations
 
 import argparse
+import sys
 
 from flotilla import __version__
 
@@ -464,13 +465,18 @@ def main(argv: list[str]) -> int:
         return 0
     from flotilla.core import paths
     paths.ensure_private(paths.state_dir())
+    if args.command == "hook":
+        from flotilla.hooks import run_hook
+        return run_hook(args.event, sys.stdin)
+    from flotilla.core import repo
+    with repo.port_warnings(sys.stderr):
+        return _dispatch(args)
+
+
+def _dispatch(args) -> int:
     if args.command == "doctor":
         from flotilla.doctor import run_doctor
         return run_doctor(quiet=args.quiet)
-    if args.command == "hook":
-        import sys
-        from flotilla.hooks import run_hook
-        return run_hook(args.event, sys.stdin)
     if args.command == "onboard":
         from flotilla.onboard.commands import run_onboard
         return run_onboard(args)

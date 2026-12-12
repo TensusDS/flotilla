@@ -89,9 +89,8 @@ def triggered_by_push(text: str) -> bool | None:
 
 
 def github_slug(normalized_origin: str | None) -> str | None:
-    if normalized_origin and normalized_origin.startswith("github.com/"):
-        return normalized_origin[len("github.com/"):]
-    return None
+    match = re.fullmatch(r"github\.com(?::\d+)?/(.*)", normalized_origin or "")
+    return match.group(1) if match else None
 
 
 def _gh(argv: list[str], run) -> subprocess.CompletedProcess | None:

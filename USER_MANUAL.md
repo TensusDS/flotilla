@@ -256,3 +256,33 @@ not asked about again.
 
 Where to look when something is unclear: `flotilla work show <branch>` (a row's full history), `flotilla status`
 (the whole fleet), `/flotilla:doctor` (the machine), and the state directory `flotilla doctor` prints.
+
+### Remotes with a non-default port
+
+Since 0.34.1, the repository key includes a non-default port in the origin URL. For example,
+`ssh://git@host:2222/team/app.git` and `ssh://git@host:3333/team/app.git` now have separate ledgers.
+An omitted port, a default port and an address like `git@host:team/app.git` keep their old keys.
+The defaults are 22 for `ssh`, `git+ssh` and `ssh+git`, 443 for HTTPS, 80 for HTTP, 9418 for Git,
+21 for FTP and 990 for FTPS.
+
+If only the old ledger exists, commands that open the ledger and sessions that start or resume show both keys and
+the state directory. The old state may belong to another repository on the same host. flotilla copies and
+moves nothing. The warning stops once the new ledger exists.
+
+**Stand the fleet down first.** Let runs finish. Check that the old state belongs entirely to this repository.
+If it mixes projects or you are unsure, leave it alone. Otherwise back it up. Under the state directory in
+the warning, rename the following files and directories where present, replacing only the old key with the
+new one. Do not overwrite existing state.
+
+| What | Paths |
+|---|---|
+| Work and approvals, notes, event failures | `ledger/<key>.jsonl`, `memos/<key>.jsonl`, `events/<key>.jsonl` |
+| Reservation grants, guard overrides, watch breaks | `reservations/<key>.jsonl`, `guards/<key>.jsonl`, `watch/breaks/<key>.jsonl` |
+| Receipts and permission questions | `receipts/<key>/`, `broker/<key>/` |
+| Test measurements and answers | `measurements/<key>.toml`, `onboarding/<key>.json`, `organize/<key>.json` |
+| Collector decisions, schedule and cache | `gc/<key>.json`, `gc/<key>-due.json`, `gc/hashes-<key>.json` |
+
+Leave shared files in place. `lane/lane.jsonl`, `rig/rig.jsonl`, `fleet/projects.jsonl` and `override.json`
+hold records for multiple projects. Old runs stay under the old key and the fleet may get a new name.
+Leave the hashed notification records in `watch/shown/` and any Git worktrees in `organize/trees/<key>/`
+in place too. Check `flotilla status` before raising the fleet again.

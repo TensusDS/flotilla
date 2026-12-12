@@ -170,6 +170,7 @@ def open_ledger(root: Path, *, skip_events: dict | None = None, rules: Rules | N
     rules = rules or trunk_rules(Path(root))
     ident = repo.identify(Path(root))
     state = paths.state_dir()
+    repo.warn_old_ledger(ident, state)
     return core.Ledger(store=LocalLogStore(state / "ledger"), root=ident.root, repo_key=ident.key,
                        profile=rules.profile, posts=rules.posts, state_dir=state, rules=rules.label,
                        rules_tree=rules.tree,
