@@ -1031,3 +1031,20 @@ def test_compact_counts_a_branch_that_cannot_fit(tmp_path):
     body = compact_notes(ctx, memos.Memo("r1", me.name, "private", NOW.isoformat()))
     assert body == "Omitted notes on 1 branch - run `flotilla work show <branch>`\n"
     assert "private" not in body and "feat/" not in body
+
+
+def test_compact_lead_then_newest_post_when_adoption_gives_a_second_post(tmp_path):
+    from flotilla.ledger import memos
+    me = sess("orchestrator 1")
+    older = row("old", owner=me.name, state="reserved", branch="fleet/old")
+    newer = row("new", owner=me.name, state="reserved", branch="fleet/new", adopted_from="orchestrator 2")
+    ctx = context(tmp_path, me=me, rows_=rows(older, newer))
+    lead = "l" * memos.MAX_CHARS
+    post = "p" * memos.MAX_CHARS
+    body = compact_notes(ctx,
+                         memos.Memo(older.id, me.name, "x" * memos.MAX_CHARS, "2026-09-27T11:00:00Z"),
+                         memos.Memo(newer.id, me.name, post, "2026-09-27T10:30:00-01:00"),
+                         memos.Memo(memos.lead_key(me.name), me.name, lead, "2026-09-27T09:00:00Z"))
+    assert [line for line in body.splitlines() if line.startswith("  | ")] == ["  | " + lead, "  | " + post]
+    assert body.count(older.branch) == 1 and newer.branch not in body
+    assert "flotilla work show <branch>" in body

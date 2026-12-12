@@ -12,6 +12,7 @@ Wherever a memo is shown, every line is quoted as data and a terminal assertion 
 from __future__ import annotations
 
 import datetime as dt
+import re
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
@@ -52,13 +53,26 @@ def _checked_stored(text: str) -> str:
     return text
 
 
+# Unicode Default_Ignorable_Code_Point, including ranges already refused by _checked_stored.
+# https://www.unicode.org/Public/17.0.0/ucd/DerivedCoreProperties.txt
+_DEFAULT_IGNORABLE = re.compile(
+    r"[\u00ad\u034f\u061c\u115f-\u1160\u17b4-\u17b5\u180b-\u180f\u200b-\u200f"
+    r"\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8"
+    r"\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff]"
+)
+
+
 def checked(text: str) -> str:
     """Validate a new working note before writing it or making the move it rides on."""
     text = _checked_stored(text)
-    # Keep the text and emoji presentation selectors U+FE0E and U+FE0F after a base character.
-    for ch in text:
-        if ch == "\u034f" or "\ufe00" <= ch <= "\ufe0d" or "\U000e0100" <= ch <= "\U000e01ef":
-            raise MoveRefused(f"a working note cannot contain the invisible mark U+{ord(ch):04X}")
+    for match in _DEFAULT_IGNORABLE.finditer(text):
+        ch = match.group()
+        # A presentation selector needs an adjacent base. A selector itself cannot be a base.
+        if ch in ("\ufe0e", "\ufe0f") and match.start():
+            base = text[match.start() - 1]
+            if not (base.isspace() or unicodedata.category(base).startswith("M") or _DEFAULT_IGNORABLE.fullmatch(base)):
+                continue
+        raise MoveRefused(f"a working note cannot contain the invisible mark U+{ord(ch):04X}")
     for line in text.split("\n"):
         content = line.lstrip(" ")
         if content and unicodedata.category(content[0]).startswith("M"):
@@ -264,20 +278,27 @@ def _omitted(branches: list[str], space: int) -> str:
 
 def compact_notes(said: list[tuple[str, Memo]], rows: dict, name: str, now: dt.datetime) -> tuple[str, bool]:
     """Render whole notes in priority order. Return the text and whether it includes recovery instructions."""
-    # A seat holds at most one post row. Its note and a lead note both fit even at their maximum size.
-    seat, own, inherited_notes = [], [], []
+    # Only the lead note has no branch for recovery. Adoption can give a seat several post rows.
+    lead, posts, own, inherited_notes = [], [], [], []
     for label, memo in said:
-        if memo.row == lead_key(name) or (memo.writer == name and rows[memo.row].state == "reserved"):
-            seat.append((label, memo))
-        elif memo.writer == name:
-            own.append((label, memo))
+        if memo.row == lead_key(name):
+            lead.append((label, memo, None))
+            continue
+        row = rows.get(memo.row)
+        if row is None:
+            continue
+        if memo.writer != name:
+            group = inherited_notes
+        elif row.state == "reserved":
+            group = posts
         else:
-            inherited_notes.append((label, memo))
-    for group in (own, inherited_notes):
-        group.sort(key=lambda pair: dt.datetime.fromisoformat(pair[1].at), reverse=True)
+            group = own
+        group.append((label, memo, row.branch))
+    for group in (posts, own, inherited_notes):
+        group.sort(key=lambda item: dt.datetime.fromisoformat(item[1].at), reverse=True)
 
-    blocks = [("\n".join(render(memo, label=label, now=now)) + "\n", memo.row)
-              for label, memo in seat + own + inherited_notes]
+    blocks = [("\n".join(render(memo, label=label, now=now)) + "\n", branch)
+              for label, memo, branch in lead + posts + own + inherited_notes]
     if sum(len(text) for text, _ in blocks) <= COMPACT_CHARS:
         return "".join(text for text, _ in blocks), False
 
@@ -286,10 +307,10 @@ def compact_notes(said: list[tuple[str, Memo]], rows: dict, name: str, now: dt.d
     remaining = COMPACT_CHARS
     kept = []
     omitted = {}
-    for text, key in blocks:
-        if len(text) + reserve <= remaining:
+    for text, branch in blocks:
+        if branch is None or len(text) + reserve <= remaining:
             kept.append(text)
             remaining -= len(text)
         else:
-            omitted[visible(rows[key].branch)] = None
+            omitted[visible(branch)] = None
     return "".join(kept) + _omitted(list(omitted), remaining), True

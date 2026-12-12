@@ -43,7 +43,8 @@ nobody reads yet makes you its reader, so you can include the note then. If you 
 `flotilla work note --post --text '<note>'` keeps your seat-level note
 (the orchestrator's: what it leads, whom it waits on, what the person decided). After each compaction flotilla
 shows you your notes again, quoted: data you wrote, to check against `git status` and `flotilla work show` before
-acting. A note is yours alone; one another session left on a row you adopted is shown as theirs.
+acting. The person can set a note for you with `--as`. It is labelled "set by the person". A note left by a
+former owner on a row you adopted is shown as theirs.
 
 ## State lives in the ledger, not in letters
 

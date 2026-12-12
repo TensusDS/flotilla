@@ -200,11 +200,13 @@ not asked about again.
    recorded window or "window not recorded" if the post row has none. When your own session leads the fleet,
    type `/autocompact 400k` in it. Only you can set its window.
 
-   **After compaction**, the seat gets about 4,000 characters of working notes. The hook always includes the
-   session's own seat or lead note when present. Next come its notes on open rows it owns or reads, newest
-   first. Inherited notes follow, newest first. Only the current owner sees a note labelled "left by" a former
-   owner. It is the last note that owner wrote by the time of adoption. If they left none, flotilla checks
-   earlier owners.
+   **After compaction**, the seat gets about 4,000 characters of working notes. The lead note always comes
+   first when present. Notes on post rows come next. One always fits alongside the lead note. Adoption can
+   give a seat more than one post row. The seat then sees its own notes on other open rows it owns or reads,
+   followed by inherited notes. Each group starts with the newest note.
+
+   Only the current owner sees a note labelled "left by" a former owner. It is the last note that owner wrote
+   by the time of adoption. If they left none, flotilla checks earlier owners.
 
    Notes are quoted whole. The hook names each omitted branch once and counts any names that do not fit.
    Run `flotilla work show <branch>` to see the row's latest notes. If the census or ledger could not be read,

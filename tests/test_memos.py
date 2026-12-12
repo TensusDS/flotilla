@@ -27,6 +27,10 @@ def test_checked_limits():
 
 @pytest.mark.parametrize("text", [
     "a\u034fb", "a\ufe00b", "a\ufe0db", "a\U000e0100b", "a\U000e01efb",
+    "a\u17b4b", "a\u17b5b", "a\u180bb", "a\u180cb", "a\u180db", "a\u180fb",
+    "\ufe0eabc", "done\n\ufe0fnext", "a \ufe0eb", "a \ufe0fb",
+    "a\ufe0e\ufe0e", "a\ufe0f\ufe0f", "a\ufe0e\ufe0f", "a\ufe0f\ufe0e",
+    "a\u0301\ufe0e", "a\u093e\ufe0f", "a\u20dd\ufe0f",
     "\u0301", "done\n  \u0301next", "done\n\u093efoo", "done\n  \u20ddfoo",
 ])
 def test_memo_marks_refused_on_write_remain_readable(tmp_path, text):
@@ -515,3 +519,13 @@ def test_legacy_memo_provenance_is_quiet(tmp_path):
     old = memos.latest(tmp_path, KEY)[("r1", OWNER)]
     assert old.via == "" and not old.by_person
     assert memos.render(old, label="your note", now=NOW) == ["your note, 0 min ago:", "  | old"]
+
+
+@pytest.mark.parametrize("writer", [OWNER, READER])
+def test_compact_skips_a_missing_row_and_keeps_other_notes(writer):
+    from flotilla.ledger.model import Row
+    rows = {"r1": Row(id="r1", owner=OWNER, branch="feat/x", state="claimed")}
+    said = [("missing", memo(row="gone", writer=writer, text="stale")),
+            ("your note on feat/x", memo(text="kept"))]
+    body, omitted = memos.compact_notes(said, rows, OWNER, NOW)
+    assert "  | kept" in body and "stale" not in body and not omitted

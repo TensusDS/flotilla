@@ -164,8 +164,10 @@ leading name, instead of the ledger, and is re-shown after its compaction the sa
 - Identity and notes come before the doctor, inherited moves and fleet list. The whole output is limited
   to 10,000 characters. The hook tells the seat to check earlier notes against the tree and ledger.
 - The 4,000-character note budget includes headers, quote prefixes, newlines and the omission line. The
-  session's own post and lead notes always fit. Next come its notes on open rows it owns or reads, newest
-  first. Inherited notes follow, newest first. Only the owner sees "left by <session>" on an adopted row.
+  lead note always comes first when present because it has no branch for recovery. Post-row notes come
+  next. One fits alongside the lead note even at maximum size. Adoption can give a seat additional post
+  rows. The session's own notes on other open rows it owns or reads follow, then inherited notes. Each
+  group is ordered newest first. Only the owner sees "left by <session>" on an adopted row.
 - Notes are quoted whole. The hook names each omitted branch once, counts names that do not fit and points
   to `flotilla work show <branch>`.
 - If the census or ledger fails, the hook still reports compaction. It tells a session that holds a post to
