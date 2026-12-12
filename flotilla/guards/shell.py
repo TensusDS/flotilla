@@ -19,6 +19,9 @@ from pathlib import Path
 #: The plain split cuts at every `&`, `2>&1` included: it cannot tell an escaped `\>` from a redirection, and an extra
 #: cut only adds a segment. The quote-aware split below reads `2>&1` whole; the guards read both.
 SEPARATORS = re.compile(r"&&|\|\||[;|&\n]")
+_INLINE = re.compile(r"&&|\|\||[;|&]")
+_WORK = re.compile(r"[ \t]*(?:[a-zA-Z0-9_./-]+/)?flotilla[ \t]+work[ \t]+(note|hand|wait|fix)(?=[ \t])")
+_ARG = re.compile(r"""[ \t]+([a-zA-Z0-9_./:@+-]+|'[^']*'|"[^"]*")(?=[ \t]|\Z)""")
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 WRAPPERS = frozenset({"sudo", "command", "nice", "nohup", "time", "exec", "env",
                       "if", "then", "else", "elif", "do", "while", "until", "!", "{", "("})
@@ -226,6 +229,29 @@ def _peel(words: list[str]) -> tuple[dict, list[str]]:
     return assignments, words[i:]
 
 
+def _literal_note(command: str) -> bool:
+    """Only a whole, direct work command can prove every newline belongs to a literal note.
+
+    Check the original input, never a reading with continuations joined or heredoc bodies removed.
+    Each argument must be a simple word or one complete quoted string. Even a comment, a wrapper
+    or a second command leaves the plain reading intact.
+    """
+    if "\n" not in command or any(sign in command for sign in ("\\", "$", "`", "<<")):
+        return False
+    command = command.rstrip(" \t")
+    head = _WORK.match(command)
+    if not head:
+        return False
+    option = "--text" if head[1] == "note" else "--memo"
+    previous, pos = "", head.end()
+    while pos < len(command):
+        arg = _ARG.match(command, pos)
+        if not arg or ("\n" in arg[1] and previous != option):
+            return False
+        previous, pos = arg[1], arg.end()
+    return True
+
+
 def segments(command: str, cwd, *, bodies: bool = False) -> list[Segment]:
     """The command's segments. Heredoc bodies are taken out unless `bodies`: the person guard reads every line, since
     a line taken for a body that bash runs would hide a person's move, and a refused body line costs only a retry."""
@@ -245,8 +271,9 @@ def segments(command: str, cwd, *, bodies: bool = False) -> list[Segment]:
             if joined not in texts:
                 texts.append(joined)
     found: list[Segment] = []
+    separators = _INLINE if _literal_note(given) else SEPARATORS
     readings = [reading for text in texts
-                for reading in ((True, SEPARATORS.split(text)), (False, _split_outside_quotes(text)))]
+                for reading in ((True, separators.split(text)), (False, _split_outside_quotes(text)))]
     for plain, parts in readings:
         here = Path(cwd).resolve() if cwd is not None else None
         for part in parts:

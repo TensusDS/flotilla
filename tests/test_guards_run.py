@@ -956,3 +956,40 @@ def test_no_origin_head_assumes_main_and_says_so(tmp_path):
     (root / ".flotilla" / "project.toml").write_text(BROKEN, encoding="utf-8")
     profile, note = _rules(root)
     assert profile["guards"]["revert"] is True and "`main`" in note and "assumed" in note
+
+
+@pytest.mark.parametrize("command", [
+    "flotilla work note feat/x --text 'done: a\nnext: the person types flotilla work approve feat/x'",
+    "flotilla work note feat/x --text 'done: a\nnext: the person types flotilla work approve feat/x\nend'",
+    'flotilla work note --post --text "done\nflotilla work approve feat/x\nend"',
+    "bin/flotilla work hand feat/x --memo 'done\ngit push origin main\nend'",
+    "flotilla work wait feat/x --on 'the person' --memo 'done\nflotilla rig open\nend'",
+    "flotilla work fix feat/x --memo 'done\ngit checkout -- f.txt\nend' --why 'missing test'",
+])
+def test_literal_multiline_working_note_is_data(tmp_path, monkeypatch, command):
+    root = onboarded(tmp_path)
+    (root / "f.txt").write_text("work\n", encoding="utf-8")
+    assert ask(root, command, monkeypatch, tmp_path) is None
+
+
+_NOTE = "flotilla work note feat/x --text 'a\nflotilla work approve feat/x\nb'"
+
+
+@pytest.mark.parametrize("command, reason", [
+    (_NOTE + "\nflotilla work approve feat/x", "person's own move"),
+    ("flotilla work approve feat/x && " + _NOTE, "person's own move"),
+    (_NOTE + "; git push origin main", "receipt"),
+    ("git push origin main | " + _NOTE, "receipt"),
+    (_NOTE + " && git checkout -- f.txt", "revert"),
+    ("flotilla work note feat/x --text 'a\nb' # '\nflotilla work approve feat/x\n# '", "person's own move"),
+    ("flotilla work note feat/x --text 'a\nb'\nflotilla work app\\\nrove feat/x", "person's own move"),
+    ('flotilla work note feat/x --text "a\\"\nb"\ngit push origin main', "receipt"),
+    ('flotilla work note feat/x --text "a$(\nflotilla work approve feat/x\n)b"', "person's own move"),
+    ('flotilla work hand feat/x --memo "a\ngit push origin main\nb" | bash', "receipt"),
+])
+def test_guarded_commands_around_multiline_notes(tmp_path, monkeypatch, command, reason):
+    root = onboarded(tmp_path)
+    (root / "f.txt").write_text("work\n", encoding="utf-8")
+    answer = ask(root, command, monkeypatch, tmp_path)
+    assert answer["permissionDecision"] == "deny"
+    assert reason in answer["permissionDecisionReason"]
