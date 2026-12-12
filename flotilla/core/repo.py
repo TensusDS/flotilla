@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import stat
 import subprocess
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -104,6 +105,14 @@ def port_warnings(out):
         _port_warnings.reset(token)
 
 
+def _has_ledger(directory: Path, key: str) -> bool:
+    """Check for a regular file. Let errors other than a missing file suppress the warning."""
+    try:
+        return stat.S_ISREG((directory / f"{key}.jsonl").stat().st_mode)
+    except FileNotFoundError:
+        return False
+
+
 def warn_old_ledger(ident: RepoIdentity, state: Path) -> None:
     """Check only file metadata. The old ledger may be another repository's."""
     try:
@@ -115,17 +124,12 @@ def warn_old_ledger(ident: RepoIdentity, state: Path) -> None:
             return
         from flotilla.core.text import visible
         directory = state / "ledger"
-        try:
-            (directory / f"{ident.key}.jsonl").stat()
-        except FileNotFoundError:
-            pass
-        else:
-            return
-        if (directory / f"{ident.old_key}.jsonl").is_file():
+        if not _has_ledger(directory, ident.key) and _has_ledger(directory, ident.old_key):
             print(f"flotilla: warning: origin uses a non-default port. In {visible(str(state))} the new key "
                   f"{ident.key} has no ledger yet. The old key {ident.old_key} has one. The old state may belong "
-                  "to another repository on the same host, so nothing was moved. See USER_MANUAL.md, "
-                  "Troubleshooting, Remotes with a non-default port.", file=out)
+                  "to another repository on the same host, so nothing was moved. Only the person decides "
+                  "whether to move state. A session must not rename or move these files. Only tell the person. "
+                  "See USER_MANUAL.md, Troubleshooting, Remotes with a non-default port.", file=out)
             warned.add(ident.key)
     except Exception:  # noqa: BLE001 - a warning must never block a command or hook
         return

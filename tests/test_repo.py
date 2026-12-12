@@ -139,3 +139,15 @@ def test_ports_separate_safe_state_paths_even_when_the_slug_is_truncated(tmp_pat
     assert keys[0] != keys[1]
     assert store.read(keys[0]).records == [{"port": 2222}]
     assert store.read(keys[1]).records == [{"port": 3333}]
+
+
+def test_port_for_unlisted_scheme_is_always_part_of_the_key():
+    assert repo.normalize_origin("custom://host:22/team/app.git") == "host:22/team/app"
+
+
+def test_port_manual_leaves_state_moves_to_the_person():
+    manual = (Path(__file__).resolve().parents[1] / "USER_MANUAL.md").read_text(encoding="utf-8")
+    section = " ".join(manual.split("### Remotes with a non-default port")[1].split())
+    assert "Only the person decides" in section
+    assert "A session must not rename or move these files" in section
+    assert "For any other scheme, an explicit port is part of the key" in section

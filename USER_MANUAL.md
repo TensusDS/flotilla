@@ -263,11 +263,14 @@ Since 0.34.1, the repository key includes a non-default port in the origin URL. 
 `ssh://git@host:2222/team/app.git` and `ssh://git@host:3333/team/app.git` now have separate ledgers.
 An omitted port, a default port and an address like `git@host:team/app.git` keep their old keys.
 The defaults are 22 for `ssh`, `git+ssh` and `ssh+git`, 443 for HTTPS, 80 for HTTP, 9418 for Git,
-21 for FTP and 990 for FTPS.
+21 for FTP and 990 for FTPS. For any other scheme, an explicit port is part of the key.
 
 If only the old ledger exists, commands that open the ledger and sessions that start or resume show both keys and
 the state directory. The old state may belong to another repository on the same host. flotilla copies and
 moves nothing. The warning stops once the new ledger exists.
+
+**Only the person decides whether to move state.** The person must do it by hand. A session must not rename or move
+these files. It should only tell the person about the warning.
 
 **Stand the fleet down first.** Let runs finish. Check that the old state belongs entirely to this repository.
 If it mixes projects or you are unsure, leave it alone. Otherwise back it up. Under the state directory in

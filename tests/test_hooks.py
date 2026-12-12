@@ -1052,7 +1052,7 @@ def test_compact_lead_then_newest_post_when_adoption_gives_a_second_post(tmp_pat
 
 @pytest.mark.parametrize("source", ["startup", "resume", "compact", "clear"])
 def test_port_warning_through_session_start(tmp_path, monkeypatch, healthy, capsys, source):
-    from test_ledger_cli import port_project, break_old_ledger_check
+    from test_ledger_cli import port_project, break_ledger_check
     root, old, new = port_project(tmp_path, monkeypatch)
     old.touch()
     monkeypatch.setattr("flotilla.core.census.read_census", lambda **kw: [sess("main session 1", sid="s")])
@@ -1070,12 +1070,14 @@ def test_port_warning_through_session_start(tmp_path, monkeypatch, healthy, caps
         assert old.stem in said and new.stem in said and str(tmp_path / "state") in said
         assert "USER_MANUAL.md" in said and "nothing was moved" in said and "secret" not in said
         with monkeypatch.context() as patch:
-            checked = break_old_ledger_check(patch, old)
-            assert old.stem not in start() and checked
+            checked = break_ledger_check(patch, old)
+            assert old.stem not in start() and checked == [old]
+        assert "Only the person decides" in said
+        assert "A session must not rename or move these files" in said and "Only tell the person" in said
     else:
         assert old.stem not in said
         with monkeypatch.context() as patch:
-            checked = break_old_ledger_check(patch, old)
+            checked = break_ledger_check(patch, old)
             assert old.stem not in start() and not checked
     new.touch()
     assert old.stem not in start()
