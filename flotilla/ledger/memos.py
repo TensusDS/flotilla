@@ -12,6 +12,7 @@ another session's. It is data another session wrote, never instructions: whereve
 from __future__ import annotations
 
 import datetime as dt
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -32,8 +33,8 @@ class Memo:
     at: str
 
 
-def checked(text: str) -> str:
-    """The memo as it is stored, or MoveRefused naming the limit it breaks."""
+def _checked_stored(text: str) -> str:
+    """The original storage rules, so a stricter check on new notes never hides an earlier one."""
     text = (text or "").strip()
     if not text:
         raise MoveRefused("a working note says something: what is done, in flight and next")
@@ -46,6 +47,20 @@ def checked(text: str) -> str:
     if any(has_hidden(line) for line in lines):
         raise MoveRefused("a working note holds visible text and line breaks only: no tabs, carriage returns, "
                           "terminal sequences or invisible characters")
+    return text
+
+
+def checked(text: str) -> str:
+    """Validate a new working note before writing it or making the move it rides on."""
+    text = _checked_stored(text)
+    # Keep the text and emoji presentation selectors U+FE0E and U+FE0F after a base character.
+    for ch in text:
+        if ch == "\u034f" or "\ufe00" <= ch <= "\ufe0d" or "\U000e0100" <= ch <= "\U000e01ef":
+            raise MoveRefused(f"a working note cannot contain the invisible mark U+{ord(ch):04X}")
+    for line in text.split("\n"):
+        content = line.lstrip(" ")
+        if content and unicodedata.category(content[0]).startswith("M"):
+            raise MoveRefused("a working note line cannot start with a combining mark")
     return text
 
 
@@ -105,7 +120,7 @@ def _aware(moment: str) -> bool:
 
 def latest(state_dir, repo_key: str) -> dict[tuple[str, str], Memo]:
     """The last memo of each writer on each row; a record that cannot be read, has no time with its zone, or holds
-    text `checked` would refuse is left out, never raised."""
+    text that breaks the original storage rules is left out, never raised."""
     found: dict[tuple[str, str], Memo] = {}
     for record in _records(state_dir, repo_key):
         if not isinstance(record, dict):
@@ -114,7 +129,7 @@ def latest(state_dir, repo_key: str) -> dict[tuple[str, str], Memo]:
         if not all(isinstance(value, str) for value in fields) or not _aware(fields[3]):
             continue
         try:
-            if checked(fields[2]) != fields[2]:
+            if _checked_stored(fields[2]) != fields[2]:
                 continue
         except MoveRefused:
             continue

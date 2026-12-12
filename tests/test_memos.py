@@ -25,6 +25,22 @@ def test_checked_limits():
     assert memos.checked("\n".join("line" for _ in range(memos.MAX_LINES))).count("\n") == memos.MAX_LINES - 1
 
 
+@pytest.mark.parametrize("text", [
+    "a\u034fb", "a\ufe00b", "a\ufe0db", "a\U000e0100b", "a\U000e01efb",
+    "\u0301", "done\n  \u0301next", "done\n\u093efoo", "done\n  \u20ddfoo",
+])
+def test_memo_marks_refused_on_write_remain_readable(tmp_path, text):
+    memos.write(tmp_path, KEY, memo(text=text))  # stored by an earlier release
+    assert memos.latest(tmp_path, KEY)[("r1", "main session 1")].text == text
+    with pytest.raises(MoveRefused, match="working note"):
+        memos.checked(text)
+
+
+def test_memo_marks_after_a_base_and_emoji_presentation_are_allowed():
+    text = "cafe\u0301\n  \n  \u0915\u093e\nx\u20dd\n\u2764\ufe0e \u2764\ufe0f"
+    assert memos.checked(text) == text
+
+
 def test_latest_keeps_the_last_per_writer(tmp_path):
     memos.write(tmp_path, KEY, memo(text="first"))
     memos.write(tmp_path, KEY, memo(text="second"))
@@ -122,6 +138,21 @@ def test_memo_is_not_written_when_the_move_is_refused(tmp_path, monkeypatch):
     assert code == 2 and "visible text" in out
     from flotilla.ledger.commands import open_ledger
     assert open_ledger(root).rows()["r1"].waiting_on == ""   # a bad memo refuses the whole command
+
+
+@pytest.mark.parametrize("args", [
+    ("note", "feat/x", "--text", "a\u034fb"),
+    ("wait", "feat/x", "--on", "the person", "--why", "q", "--memo", "done\n  \u0301next"),
+])
+def test_memo_marks_refuse_the_whole_command(tmp_path, monkeypatch, args):
+    from flotilla.ledger.commands import open_ledger
+    root, tree, code, out = handed_project(tmp_path, monkeypatch)
+    assert code == 0, out
+    ledger = open_ledger(root)
+    before = ledger.rows()
+    code, out = run_cli("work", *args, "--root", str(root), "--as", OWNER)
+    assert code == 2 and "working note" in out
+    assert ledger.rows() == before and state_memos(tmp_path) == {}
 
 
 def test_note_moves_nothing(tmp_path, monkeypatch):
