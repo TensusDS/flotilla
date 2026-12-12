@@ -8,8 +8,24 @@ something through, B a bug a user meets, P polish, tests or docs), or `open, des
 run). A later triage re-checks only items whose named files changed since that version. An item that is done -
 fixed by a release, or found fixed - leaves its section for **Done** at the bottom, one line with the version.
 
+## From the review of 0.34.1 (2026-12-12, the repository key keeps a non-default port)
+
+- **GitHub's SSH over port 443 gets a new key** (review of a1ccb7e): `ssh://git@ssh.github.com:443/o/r` is the same
+  repository as `git@github.com:o/r`, yet now gets its own key and the warning; `github_slug` never recognised
+  `ssh.github.com` (predates 0.34.1). *(checked 2026-12-12 on 0.34.1: still [P] - flotilla/core/repo.py:18,
+  flotilla/onboard/detect_ci.py:91)*
+- **One forge reached two ways now gets two keys** (review of a1ccb7e): `ssh://git@host:2222/team/app` and
+  `https://host/team/app` shared a key before 0.34.1 and no longer do. The safe direction; switching the origin
+  between them shows the warning. *(checked 2026-12-12 on 0.34.1: open, design - flotilla/core/repo.py)*
+
 ## From the review of 0.34.0 (2026-11-20, seats compact early and keep working notes)
 
+- **No test isolates the `match.start()` check in `memos.checked`** (review of 182a5d0). A presentation selector
+  at the start of the text also fails the check for a combining mark at the start of a line.
+  *(checked 2026-12-12 on 0.34.1: still [P] - flotilla/ledger/memos.py:71, tests/test_memos.py:28)*
+- **`compact_notes` counts the lead note when reserving space for omitted branches** (review of 182a5d0).
+  The lead note always fits. Counting it can reserve one extra digit, for example with nine branches and a lead.
+  *(checked 2026-12-12 on 0.34.1: still [P] - flotilla/ledger/memos.py:306)*
 - **The memo log is never pruned.** Every note is appended for ever and `memos.latest` reads the whole file on each
   compaction, `work show` and adopt. Compact it to the last note per (row, writer), or drop notes of closed rows,
   when it grows. *(checked 2026-11-20 on 0.34.0: open, P - flotilla/ledger/memos.py)*
