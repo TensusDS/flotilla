@@ -208,6 +208,30 @@ def test_a_seat_tree_beside_the_checkout_is_this_projects_but_a_nested_repositor
     shaped = gone.Places(roots=(main,), main=main, posts=posts(tmp_path),
                          trees={"main session 1": str(tmp_path / "app-main-7")})
     assert gone.in_project(stopped("main session 1", "x", tmp_path / "app-main-7"), shaped)
+    astray = tmp_path / "other" / "app-main-7"   # the seat-tree name, but not beside this checkout
+    misplaced = gone.Places(roots=(main,), main=main, posts=posts(tmp_path), trees={"main session 1": str(astray)})
+    assert not gone.in_project(stopped("main session 1", "x", astray), misplaced)
+
+
+def test_the_places_name_the_post_rows_tree_and_sessions_and_the_leads_record(tmp_path):
+    """What revive reads of the ledger: the open post row's tree and recorded session, and the person's session
+    recorded as leading under a seat's name (`flotilla spawn --lead`)."""
+    import subprocess
+    from types import SimpleNamespace
+    from flotilla.core import paths
+    from flotilla.core.storage import LocalLogStore
+    from flotilla.fleet import lead
+    from watchkit import posts, row
+    lead.record(LocalLogStore(paths.state_dir() / "fleet"), "sid-lead1", "orchestrator 1", now="2026-12-17T10:00:00Z")
+    rows = {"r1": row(id="r1", branch="post/1", owner="main session 1", state="reserved",
+                      tree=str(tmp_path / "app-main-1"), session_id="sid-seat1"),
+            "r2": row(id="r2", branch="post/2", owner="main session 2", state="closed", tree="/x", session_id="s2")}
+    ledger = SimpleNamespace(root=tmp_path, posts=posts(tmp_path), rows=lambda: rows,
+                             run=lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, "", "no git here"))
+    places = gone.places_of(ledger)
+    assert places.trees == {"main session 1": str(tmp_path / "app-main-1")}
+    assert places.named_ids("main session 1") == {"sid-seat1"} and places.named_ids("orchestrator 1") == {"sid-lead1"}
+    assert places.named_ids("main session 2") == set()
 
 
 def test_the_explainer_asks_once_and_only_when_asked(tmp_path, monkeypatch):
