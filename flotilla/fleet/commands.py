@@ -508,12 +508,15 @@ def _fleet(ledger, args) -> int:
         print(line)
     if not view and not leaders:
         print("no post rows: nobody was spawned, or everyone was retired")
+    from flotilla.fleet import gone
+    why_gone = gone.explainer(ledger)   # asked only for a seat that is not running
     for item in view:
         if item["stranger"]:
             stop = f"; `claude stop {item['short_id']}` stops it" if item["short_id"] else ""
             print(f"{item['name']}  {strangers.label(item['stranger'], item.get('started', ''))}{stop}")
             continue
-        live = live_text(item, limited.get(item.get("session_id") or ""))
+        live = live_text(item, limited.get(item.get("session_id") or ""),
+                         gone=why_gone(item["name"]) if item["live"] is False else "")
         if item.get("held_on") is not None:
             live = "has not started: " + spawn.held_note(SimpleNamespace(**item), item["name"])
         dirty = {None: ", its state unknown", 0: ""}.get(item["dirty"], f", {item['dirty']} uncommitted")
@@ -548,15 +551,16 @@ def _limited(ledger, profile: dict, counts: dict, sessions, *, model: str = "") 
     return limits.for_raise(paths.state_dir(), sessions, families, _dt.datetime.now(_dt.timezone.utc))
 
 
-def live_text(item: dict, limit=None) -> str:
+def live_text(item: dict, limit=None, gone: str = "") -> str:
     """How a seat of `flotilla fleet` is: alive with the census's state, or stopped on a usage limit its hook
-    recorded (fleet model design 5.6) - alive too, and answering nothing until the limit lifts."""
+    recorded (fleet model design 5.6) - alive too, and answering nothing until the limit lifts; or not running, with
+    why when the Claude Code daemon's log says (`gone`, seat keep-alive design part 2)."""
     from flotilla.fleet import limits
     attach = f"claude attach {item['short_id']}" if item["short_id"] else "no id in the census"
     if item["live"] and limit is not None and item.get("state") != "working":   # working: its limit lifted
         return f"{limits.label(limit)}, {attach}"
     return {True: f"alive ({item['state'] or 'no state'}), {attach}",
-            False: "not running", None: "liveness unknown"}[item["live"]]
+            False: f"not running: {gone}" if gone else "not running", None: "liveness unknown"}[item["live"]]
 
 
 def _limits_now() -> dict:

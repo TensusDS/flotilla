@@ -458,6 +458,12 @@ keep_alive_hours = 0       # 0 (default): no time limit; N: at most N hours afte
 `"off"` asks for nothing and leaves a task already there alone. A value flotilla cannot read falls back to the
 default, and `flotilla fleet` says so.
 
+**A seat that is gone says why.** Where `flotilla fleet`, `flotilla status` and `flotilla watch --once` say a seat
+is not running, they add what Claude Code's daemon did to it, when its log says: `not running: retired by the Claude
+Code daemon after 8 h idle at 07:09 UTC`, or `stopped by the Claude Code daemon for low memory`. flotilla finds the
+seat's last session in `claude agents --json --all` and reads the end of Claude Code's `daemon.log` for its last
+`bg retire` line; it writes nothing there. Without such a line it says what it said before.
+
 **A model lent to one task.** Ask the orchestrator for a session on another model - a stronger one for a hard
 problem - and it raises one new seat on it: `flotilla spawn <post> --model <name> --for <task> --task "<brief>"`,
 where the task is a row's branch or a short text, and the brief is your words about the problem and what to do. The

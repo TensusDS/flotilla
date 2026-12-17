@@ -247,10 +247,16 @@ def handover_hint(row: Row, mover: str, rows: dict[str, Row], live: set[str], po
 
 
 def deviations(rows: dict[str, Row], profile: dict, live: set[str] | None = None, finished=None,
-               post_of=None, former_of=None, census: set[str] | None = None) -> list[dict]:
+               post_of=None, former_of=None, census: set[str] | None = None, gone_why=None) -> list[dict]:
     """`census` is every live session, for asking whether a waited-on session is gone; `live` may be narrowed to
-    the project's members, and a session alive in another repository is not gone (review of 0.7.6, I1)."""
+    the project's members, and a session alive in another repository is not gone (review of 0.7.6, I1).
+    `gone_why(name)`, when given, says why a session that is not alive is gone ("" when it cannot say); it is asked
+    only for a session a deviation names as gone (`flotilla.fleet.gone`)."""
     found = []
+
+    def why_gone(name: str) -> str:
+        said = gone_why(name) if gone_why is not None else ""
+        return f": {said}" if said else ""
     for row in rows.values():
         if not row.is_open:
             continue
@@ -275,8 +281,10 @@ def deviations(rows: dict[str, Row], profile: dict, live: set[str] | None = None
             add("wait_lifted", row.waiting_on, f"waits on `{row.waiting_on}`, which has no open row left: make the "
                                                f"move, or clear the wait (`{clear}`)")
         elif over == "gone":
-            add("wait_gone", row.waiting_on, f"waits on {row.waiting_on}, and that session is not alive: ask "
-                                             f"someone else, or clear the wait (`{clear}`)")
+            why = why_gone(row.waiting_on)
+            add("wait_gone", row.waiting_on, f"waits on {row.waiting_on}, and that session is not alive"
+                                             + (f"{why}; or ask" if why else ": ask")
+                                             + f" someone else, or clear the wait (`{clear}`)")
         if row.broken and not any(other.fixes == row.id and (other.is_open or fix_delivery(rows, other, profile))
                                   for other in rows.values()):
             add("broken_unfixed", row.owner, f"broke at {row.broken}, and no fix row is open")
@@ -286,9 +294,10 @@ def deviations(rows: dict[str, Row], profile: dict, live: set[str] | None = None
         mover = who_moves(row, profile, rows)
         if live is not None and mover and not mover.startswith("the ") and mover not in live:
             if row.state == "reserved":   # a post seat, not a move anyone owes (F8, F27)
-                add("seat_empty", mover, f"the post seat is held for {mover}, and that session is not alive")
+                add("seat_empty", mover, f"the post seat is held for {mover}, and that session is not alive"
+                                         + why_gone(mover))
             else:
-                add("mover_gone", mover, f"the move is {mover}'s, and that session is not alive"
+                add("mover_gone", mover, f"the move is {mover}'s, and that session is not alive" + why_gone(mover)
                                          + handover_hint(row, mover, rows, live, post_of, former_of))
     return found
 

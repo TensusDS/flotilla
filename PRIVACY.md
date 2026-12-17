@@ -15,8 +15,9 @@ own remote and `gh` to GitHub, with your credentials - listed under [Network](#n
 - **What Claude Code says about its sessions and plugins**, to know which session holds which post and what a seat
   will load: the list of running sessions (`claude agents --json`: names, ids, working directories, status), each
   session's registry entry (`~/.claude/sessions/<pid>.json`, for how it was started), `~/.claude.json` for whether
-  a directory is trusted, `claude plugin list --json` and the manifests of the plugins it names. It writes none of
-  them.
+  a directory is trusted, `claude plugin list --json` and the manifests of the plugins it names; to say why a seat
+  stopped, the stopped sessions too (`claude agents --json --all`) and the end of Claude Code's `daemon.log`, for
+  the daemon's `bg retire` lines. It writes none of them.
 - **Permission questions** a background session raises in `ask` mode, so the orchestrator can put them to you.
 
 It does not read your conversations, session transcripts, Claude's memory, chat history or uploaded files.
