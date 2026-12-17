@@ -8,6 +8,14 @@ something through, B a bug a user meets, P polish, tests or docs), or `open, des
 run). A later triage re-checks only items whose named files changed since that version. An item that is done -
 fixed by a release, or found fixed - leaves its section for **Done** at the bottom, one line with the version.
 
+## From the reviews of the seat keep-alive (2026-12-17, branch feat/seat-keepalive)
+
+- **The lead records `gone.places_of` reads come from the machine-wide store** (third review of a056ca0): the
+  person's session recorded as leading under a seat's name (`flotilla spawn --lead`) is kept in the machine's fleet
+  state, not per project, so a same-named lead of another project could make `flotilla revive` refuse falsely ("a
+  live session this project knows as ... already runs"). The names journal hands each name out once, which makes
+  it unlikely. *(checked 2026-12-17 against f38e61e: still [P] - flotilla/fleet/gone.py:309)*
+
 ## From the review of 0.34.1 (2026-12-12, the repository key keeps a non-default port)
 
 - **GitHub's SSH over port 443 gets a new key** (review of a1ccb7e): `ssh://git@ssh.github.com:443/o/r` is the same
