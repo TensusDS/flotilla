@@ -8,8 +8,9 @@ carry the same name. Refused, saying why, when the name belongs to no post of th
 (retired on purpose: `flotilla retire`, `fleet down`), when that session runs (or is held at start on a question),
 when a live session of that name already works in this project or is one the ledger names for the seat (its post
 row's recorded session, the person's session leading under that name), when no stopped session of that name belongs
-to this project, or when the seat's tree - the one its post row records - is gone. After the respawn the census is
-asked, for a bounded time, until it lists that same session alive; what it saw instead is said.
+to this project, or when the tree its post row records is gone (a row that records none is not judged). After the
+respawn the census is asked, for a bounded time, until it lists that same session alive; what it saw instead is
+said.
 
 A respawned session runs no turn until it is sent a message, so it has no Stop and no keep-alive yet: the report
 tells the orchestrator to send it a letter saying what to resume, and that turn's stop asks for the keep-alive
@@ -99,7 +100,7 @@ def revive(ledger, name: str, *, census, stopped, places, caller_post: str | Non
         raise ReviveRefused(f"a live session this project knows as `{name}` already runs ({ids}); there is nothing "
                             "to revive")
     recorded = next((row.tree for row in reversed(seat) if row.tree), "")   # spawn records it; the session ran in main
-    tree = Path(recorded) if recorded else gone._places(places).seat_tree(name)
+    tree = Path(recorded) if recorded else None   # a row reserved by hand records none: nothing to judge
     if tree is not None and not tree.exists():
         raise ReviveRefused(f"`{name}`'s tree {tree} is gone, so its session has nowhere to resume; {NEW_SEAT}")
     short = found.short_id

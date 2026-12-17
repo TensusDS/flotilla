@@ -97,7 +97,8 @@ the daemon's idle clock starts again after it (review of a056ca0).
 - **A limit set after a task was armed:** with a limit, a keep-alive task already pending that fires more than a few
   minutes (`LATE_SLACK`) after the limit's fire time - one armed six days ahead before the limit was set - is
   replaced in the same single block: `CronDelete` it, then `CronCreate` the right one (none when no task is allowed,
-  or when the seat's own task remains and keeps the daemon away).
+  or when the seat's own task remains and keeps the daemon away). With no recorded turn the hook cannot tell, and
+  asks for nothing.
 
 **The last real turn** is the start of the last turn that was not started by the keep-alive task's own firing:
 a letter, the person's message, a task's end. The UserPromptSubmit hook records it per session in the fleet's
@@ -150,7 +151,7 @@ add the reason when the daemon log has one:
   session runs or is held at start; when a live session this project knows under that name runs (in the
   repository, or one the ledger names for the seat: its post row's recorded session, the person's session
   recorded as leading under that name); when no stopped session of that name belongs to this project; or when
-  the seat's tree - the one its post row records, else `launch.seat_for`'s - is gone.
+  the tree its post row records is gone (a row reserved by hand records none, and its tree is not judged).
 - Runs `claude respawn <short id>`, then waits (bounded) for the census to show that same session live, and says
   so - or says what it saw instead.
 - A respawned session runs no turn until it gets a message, so it has no Stop and no keep-alive yet: the report

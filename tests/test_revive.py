@@ -186,12 +186,19 @@ def test_a_seat_whose_tree_is_gone_is_not_respawned(tmp_path):
     with pytest.raises(reviving.ReviveRefused, match="tree .*app-main-1 is gone") as refused:
         call(tmp_path, world, ledger=ledger_of(tmp_path, tree=str(tree)))
     assert "flotilla spawn --fill" in str(refused.value) and world.ran == []
-    unrecorded = gone.Places(roots=(main,), main=main, posts=posts(tmp_path))   # the row names none: seat_for's
-    with pytest.raises(reviving.ReviveRefused, match="tree .*app-main-1 is gone"):
-        call(tmp_path, World(tmp_path), places=unrecorded)
     tree.mkdir()
     assert call(tmp_path, World(tmp_path), ledger=ledger_of(tmp_path, tree=str(tree)))[0]
-    assert call(tmp_path, World(tmp_path), places=unrecorded)[0]
+
+
+def test_a_post_row_that_records_no_tree_is_not_judged_by_one(tmp_path):
+    """A row reserved by hand records no tree; the one `launch.seat_for` would name may never have existed, so
+    revive neither refuses for it nor checks it (third review of a056ca0, 2)."""
+    from flotilla.fleet import gone
+    from watchkit import posts
+    main = tmp_path / "app"
+    named = gone.Places(roots=(main,), main=main, posts=posts(tmp_path))   # app-main-1 was never made
+    world = World(tmp_path)
+    assert call(tmp_path, world, places=named)[0] and world.ran == [["claude", "respawn", "f0654558"]]
 
 
 def test_a_live_session_the_ledger_names_for_the_seat_is_refused_wherever_it_runs(tmp_path):
@@ -232,6 +239,34 @@ def test_the_fleets_census_asks_after_its_own_held_seat_beside_another_projects_
     found = fleet_commands.census_for(ledger, base=lambda: [namesake])()
     assert asked == [{"main session 1"}]
     assert [s.short_id for s in found] == ["other1", ours.short_id]   # not the other project's held one
+
+
+def test_the_fleets_census_places_a_held_seat_with_no_recorded_session_by_its_directory(tmp_path, monkeypatch):
+    """A post row reserved before its session was seen records no session id: the held seat is this project's by
+    the directory it runs in, the main checkout, beside another project's live namesake (third review, 3)."""
+    import dataclasses
+    from fleetkit import FakeClaude
+    from flotilla.fleet import commands as fleet_commands
+    from flotilla.ledger import core
+    from ledgerkit import make_ledger, repo_with_origin
+    from ledgerkit import actor as actor_of
+    root = repo_with_origin(tmp_path)
+    fake = FakeClaude()
+    ledger = make_ledger(root, tmp_path / "state", run=fake, census=fake.census)
+    core.reserve(ledger, actor_of(ledger, "main session 1"), "fleet/main-1", tree=str(root))
+    assert all(not row.session_id for row in ledger.rows().values())
+    ours = Session(name="main session 1", session_id="sid-held1", kind="background", pid=None, short_id="held1",
+                   status=None, state=None, cwd=str(root), started_at_ms=1, held_on="Trust this folder?")
+    namesake = alive("main session 1", "other1", tmp_path / "other-project")
+    stranger = dataclasses.replace(ours, session_id="sid-other2", short_id="other2", cwd=str(tmp_path / "other"))
+    asked = []
+
+    def held_at_start(names, **kw):
+        asked.append(set(names))
+        return [s for s in (ours, stranger) if s.name in names]
+    monkeypatch.setattr("flotilla.core.census.held_at_start", held_at_start)
+    found = fleet_commands.census_for(ledger, base=lambda: [namesake])()
+    assert asked == [{"main session 1"}] and [s.short_id for s in found] == ["other1", "held1"]
 
 
 

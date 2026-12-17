@@ -475,9 +475,9 @@ context. It waits up to a minute for the census to list that same session alive,
 A revived seat runs no turn until it gets a message, so the orchestrator sends it a letter saying what to resume;
 if the seat has open work, that turn also sets its keep-alive. It refuses a seat that is running, a name no post of
 the fleet matches, a seat that holds no post (never raised, or retired on purpose with `flotilla retire` or `fleet
-down`), and a seat with no stopped session in this project or whose tree is gone - raise a new one then (`flotilla spawn --fill`) and hand its work over
-(`flotilla work adopt`). A seat of another project with the same name does not count. The orchestrator revives a
-gone seat before it does either.
+down`), and a seat with no stopped session in this project or whose tree is gone - raise a new one then
+(`flotilla spawn --fill`) and hand its work over (`flotilla work adopt`). A seat of another project with the same
+name does not count. The orchestrator revives a gone seat before it does either.
 
 **A model lent to one task.** Ask the orchestrator for a session on another model - a stronger one for a hard
 problem - and it raises one new seat on it: `flotilla spawn <post> --model <name> --for <task> --task "<brief>"`,

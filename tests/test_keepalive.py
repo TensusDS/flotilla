@@ -182,6 +182,22 @@ def test_a_limit_that_allows_no_task_deletes_a_pending_one(tmp_path):
     assert 'CronDelete(id="7c925d92")' in said and "CronCreate" not in said
 
 
+def test_a_limit_with_no_recorded_turn_lets_a_pending_task_be(tmp_path):
+    """No recorded turn: the hook cannot tell when the limit ends, so it asks nothing, as when it would arm (third
+    review of a056ca0, 1)."""
+    ctx = seat(tmp_path, profile=with_watch(keep_alive_hours=10))
+    assert stop(tmp_path, ctx, {**IDLE, "session_crons": [pending_at(NOW + dt.timedelta(days=6))]}) is None
+
+
+def test_the_guard_and_the_keep_alive_replacement_share_one_block(tmp_path):
+    handed = rows(row(state="handed", reader="review session 1", tip="abc1234def"))
+    ctx = seat(tmp_path, "review session 1", rows_=handed, profile=with_watch(keep_alive_hours=10))
+    turn_at(tmp_path, ctx.session_id, NOW - dt.timedelta(minutes=50))
+    said = stop(tmp_path, ctx, {**IDLE, "session_crons": [pending_at(NOW + dt.timedelta(days=6))]})
+    assert said["decision"] == "block" and "work wait" in said["reason"]
+    assert 'CronDelete(id="7c925d92")' in said["reason"] and 'CronCreate(cron="10 13 27 9 *"' in said["reason"]
+
+
 def test_without_a_limit_a_pending_task_is_let_be(tmp_path):
     assert stop(tmp_path, seat(tmp_path), {**IDLE, "session_crons": [pending_at(NOW + dt.timedelta(days=6))]}) \
         is None

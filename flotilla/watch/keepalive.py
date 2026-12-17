@@ -177,8 +177,9 @@ def ask(ctx, payload: dict, now: dt.datetime, last_turn=None) -> str:
         return ""
     if work:
         idle = isinstance(tasks, list) and not tasks
-        if chosen.hours and any(marked(job) for job in crons):
-            moment = fire_at(now, chosen.hours, last_turn() if callable(last_turn) else last_turn)
+        last = (last_turn() if callable(last_turn) else last_turn) if chosen.hours else None
+        if chosen.hours and last is not None and any(marked(job) for job in crons):   # no turn: cannot tell
+            moment = fire_at(now, chosen.hours, last)
             late = [str(job.get("id")) for job in crons
                     if marked(job) and job.get("id") and fires_later(job, moment)]
             if late:
@@ -191,8 +192,7 @@ def ask(ctx, payload: dict, now: dt.datetime, last_turn=None) -> str:
                         + "\n".join(calls))
         if crons or not idle:
             return ""   # a pending task keeps the daemon away, flotilla's or the seat's own
-        moment = fire_at(now, chosen.hours, (last_turn() if callable(last_turn) else last_turn)
-                         if chosen.hours else None)
+        moment = fire_at(now, chosen.hours, last)
         if moment is None:
             return ""   # the window is over: the daemon's own idle clock runs from here
         return ("flotilla keep-alive: you have open work in the ledger and nothing scheduled, so the Claude Code "

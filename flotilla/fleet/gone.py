@@ -12,9 +12,10 @@ on 2.1.350). A seat's last session in this project, matched by name, gives the s
 written under. A session is this project's when it worked in a root of the repository (`git worktree list`) -
 `flotilla spawn` starts every seat in the main checkout - or in a seat tree beside it (`<main>-<post>-<n>`, as
 `launch.seat_for` names them), which counts by its path after it is removed; a repository nested inside the checkout
-does not count. Whether a seat's tree is gone is judged by the tree its post row records (or `launch.seat_for`'s),
-never by the session's directory. Only the log's tail is read, and nothing of Claude Code's is written. This is a
-hint: a log that is missing, unreadable or silent about the seat changes nothing in what flotilla says.
+does not count. Whether a seat's tree is gone is judged by the tree its post row records - never by the session's
+directory, and not at all when the row records none. Only the log's tail is read, and nothing of Claude Code's is
+written. This is a hint: a log that is missing, unreadable or silent about the seat changes nothing in what flotilla
+says.
 """
 
 from __future__ import annotations
@@ -196,9 +197,10 @@ class Places:
             is not None
 
     def seat_tree(self, name: str) -> Path | None:
-        """The seat's tree: the one its post row records, else the one `launch.seat_for` names; None if unknown."""
+        """The tree the seat's post row records; None when it records none (a row reserved by hand): what
+        `launch.seat_for` would name may never have existed, so it says nothing about a tree gone."""
         recorded = (self.trees or {}).get(name)
-        return Path(recorded) if recorded else self._named_tree(name)
+        return Path(recorded) if recorded else None
 
     def tree_gone(self, name: str) -> bool:
         tree = self.seat_tree(name)

@@ -177,14 +177,13 @@ def test_a_seat_whose_tree_was_removed_is_said_to_have_lost_it(tmp_path):
     def said(places):
         return gone.Explainer(places, now=NOW, sessions=[in_main], log=SETTLED)("main session 1")
     recorded = gone.Places(roots=(main,), trees={"main session 1": str(tree)})
-    named = gone.Places(roots=(main,), main=main, posts=posts(tmp_path))
-    for places in (recorded, named):
-        assert said(places).startswith("retired by the Claude Code daemon after 8 h idle at 07:09 UTC; its tree is "
-                                       "gone, so it cannot be revived")
-        assert "flotilla revive" not in said(places)
-    assert "flotilla revive" in said(gone.Places(roots=(main,)))   # no tree known: nothing said about it
+    named = gone.Places(roots=(main,), main=main, posts=posts(tmp_path))   # the row records none: not judged
+    assert said(recorded).startswith("retired by the Claude Code daemon after 8 h idle at 07:09 UTC; its tree is "
+                                     "gone, so it cannot be revived")
+    assert "flotilla revive" not in said(recorded)
+    assert "flotilla revive" in said(named) and "flotilla revive" in said(gone.Places(roots=(main,)))
     tree.mkdir()
-    assert "flotilla revive" in said(recorded) and "flotilla revive" in said(named)
+    assert "flotilla revive" in said(recorded)
 
 
 def test_a_seat_tree_beside_the_checkout_is_this_projects_but_a_nested_repository_or_a_wide_record_is_not(
