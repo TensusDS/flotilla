@@ -473,9 +473,9 @@ seat's last session in `claude agents --json --all` and reads the end of Claude 
 finds the seat's last stopped session in this project and runs `claude respawn` on it: the same session, name and
 context. It waits up to a minute for the census to list that same session alive, and says so or says what it saw.
 A revived seat runs no turn until it gets a message, so the orchestrator sends it a letter saying what to resume;
-that turn also sets its keep-alive. It refuses a seat that is running, a name no post of the fleet matches, a seat
-retired on purpose (`flotilla retire`, `fleet down`: its post was released), and a seat with no stopped session in
-this project or whose tree is gone - raise a new one then (`flotilla spawn --fill`) and hand its work over
+if the seat has open work, that turn also sets its keep-alive. It refuses a seat that is running, a name no post of
+the fleet matches, a seat that holds no post (never raised, or retired on purpose with `flotilla retire` or `fleet
+down`), and a seat with no stopped session in this project or whose tree is gone - raise a new one then (`flotilla spawn --fill`) and hand its work over
 (`flotilla work adopt`). A seat of another project with the same name does not count. The orchestrator revives a
 gone seat before it does either.
 

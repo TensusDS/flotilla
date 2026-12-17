@@ -138,11 +138,24 @@ add the reason when the daemon log has one:
 
 `flotilla revive <seat>`, a move of the orchestrator (and of the person):
 
-- Finds the seat's last session as in part 2. Refuses, saying why, when the seat is running, when no stopped
-  session of that name belongs to this project, or when the name belongs to no post in this fleet.
-- Runs `claude respawn <short id>`, then waits (bounded) for the census to show the session live under the same
-  name, and says so - or says what it saw instead.
-- The revived seat starts with no scheduled task; its first stop asks for the keep-alive again.
+- Finds the seat's last stopped session in this project as in part 2: one that worked in a root of the
+  repository (`flotilla spawn` starts every seat in the main checkout) or in a seat tree beside it, never a
+  repository nested inside it.
+- Judges the seat by that session's own `sessionId` and short id, never by its name alone: the census is
+  machine-wide, and another project's seat may carry the same name. The fleet's census asks after this project's
+  seats held at start on a question the same way.
+- Refuses, saying why and what to do instead (raise a new seat with `flotilla spawn --fill`, hand its work over
+  with `flotilla work adopt`), when the name belongs to no post in this fleet; when it holds no open post row
+  (never raised, or its post released: `flotilla retire`, `fleet down`, a helper's `helper done`); when that
+  session runs or is held at start; when a live session this project knows under that name runs (in the
+  repository, or one the ledger names for the seat: its post row's recorded session, the person's session
+  recorded as leading under that name); when no stopped session of that name belongs to this project; or when
+  the seat's tree - the one its post row records, else `launch.seat_for`'s - is gone.
+- Runs `claude respawn <short id>`, then waits (bounded) for the census to show that same session live, and says
+  so - or says what it saw instead.
+- A respawned session runs no turn until it gets a message, so it has no Stop and no keep-alive yet: the report
+  tells the orchestrator to send it a letter saying what to resume. If the seat has open work, that turn's stop
+  asks for the keep-alive.
 
 The orchestrator's post template and the flotilla skill name `revive` where they say what to do about a seat that
 is not running, before raising a new seat and `work adopt`.

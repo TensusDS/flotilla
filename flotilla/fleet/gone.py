@@ -9,11 +9,12 @@ each time it retires a background session:
 
 `claude agents --json --all` keeps stopped sessions with their short `id`, `name`, `cwd` and `startedAt` (measured
 on 2.1.350). A seat's last session in this project, matched by name, gives the short id its last `bg retire` line is
-written under. A session is this project's when it worked in a root of the repository (`git worktree list`) or in
-the seat's own tree - the tree its post row records, or the one `launch.seat_for` names beside the main checkout
-(`<main>-<post>-<n>`) - so a seat whose tree was removed since is still found, and said to have lost its tree. Only
-the log's tail is read, and nothing of Claude Code's is written. This is a hint: a log that is missing, unreadable
-or silent about the seat changes nothing in what flotilla says.
+written under. A session is this project's when it worked in a root of the repository (`git worktree list`) -
+`flotilla spawn` starts every seat in the main checkout - or in a seat tree beside it (`<main>-<post>-<n>`, as
+`launch.seat_for` names them), which counts by its path after it is removed; a repository nested inside the checkout
+does not count. Whether a seat's tree is gone is judged by the tree its post row records (or `launch.seat_for`'s),
+never by the session's directory. Only the log's tail is read, and nothing of Claude Code's is written. This is a
+hint: a log that is missing, unreadable or silent about the seat changes nothing in what flotilla says.
 """
 
 from __future__ import annotations
@@ -148,36 +149,75 @@ def stopped_sessions(run=subprocess.run, claude: str = "claude", timeout: float 
 
 
 def _under(path: str, top) -> bool:
+    """`path` is `top` or inside it, and no repository nested between them holds it (as `project._inside`). A path
+    that no longer exists holds no `.git`, so a removed tree still counts by its path."""
     here, top = Path(os.path.normpath(path)), Path(os.path.normpath(str(top)))
-    return here == top or top in here.parents
+    if here != top and top not in here.parents:
+        return False
+    for place in (here, *here.parents):
+        if place == top:
+            return True
+        if (place / ".git").exists():
+            return False   # a repository of its own, nested inside this one
+    return False
 
 
 @dataclass(frozen=True)
 class Places:
-    """Where this project's sessions work: the repository's roots, and each seat's own tree - recorded on its rows,
-    or named by `launch.seat_for` beside the main checkout - which counts by its path after it is removed."""
+    """Where this project's sessions work: the repository's roots, and seat trees beside the main checkout
+    (`<main>-<post>-<n>`, `launch.seat_for`), which count by their path after they are removed. Also what the ledger
+    knows of each seat: the tree its post row records (`trees`) and the sessions it names for it (`ids`: the post
+    row's recorded session, the person's session recorded as leading under that name)."""
     roots: tuple = ()
     main: Path | None = None
     posts: dict | None = None
-    trees: dict | None = None   # session name -> the trees its rows record
+    trees: dict | None = None   # session name -> the tree its open post row records
+    ids: dict | None = None     # session name -> the session ids the ledger names for it
 
-    def seat_trees(self, name: str) -> list[Path]:
-        found = [Path(tree) for tree in (self.trees or {}).get(name, ())]
-        if self.main is not None and self.posts:
-            from flotilla.fleet import launch
-            from flotilla.posts import PostError, post_for_session
-            try:
-                post = post_for_session(self.posts, name)
-                if post is not None:
-                    found.append(launch.seat_for(Path(self.main), post, name).tree)
-            except (PostError, launch.LaunchError):
-                pass
-        return found
+    def _named_tree(self, name: str) -> Path | None:
+        if self.main is None or not self.posts:
+            return None
+        from flotilla.fleet import launch
+        from flotilla.posts import PostError, post_for_session
+        try:
+            post = post_for_session(self.posts, name)
+            return launch.seat_for(Path(self.main), post, name).tree if post is not None else None
+        except (PostError, launch.LaunchError):
+            return None
+
+    def _seat_shaped(self, tree: Path) -> bool:
+        """A path where `launch.seat_for` puts some seat's tree: beside the main checkout, `<main>-<post>-<n>`."""
+        if self.main is None or not self.posts:
+            return False
+        main = Path(os.path.normpath(str(self.main)))
+        tree = Path(os.path.normpath(str(tree)))
+        posts = "|".join(re.escape(name) for name in self.posts)
+        return tree.parent == main.parent and re.fullmatch(rf"{re.escape(main.name)}-({posts})-\d+", tree.name) \
+            is not None
+
+    def seat_tree(self, name: str) -> Path | None:
+        """The seat's tree: the one its post row records, else the one `launch.seat_for` names; None if unknown."""
+        recorded = (self.trees or {}).get(name)
+        return Path(recorded) if recorded else self._named_tree(name)
+
+    def tree_gone(self, name: str) -> bool:
+        tree = self.seat_tree(name)
+        return tree is not None and not tree.exists()
+
+    def named_ids(self, name: str) -> set:
+        return set((self.ids or {}).get(name, ()))
 
     def holds(self, session: Session) -> bool:
         if not session.cwd or not Path(session.cwd).is_absolute():
             return False
-        return any(_under(session.cwd, top) for top in (*self.roots, *self.seat_trees(session.name)))
+        tops = list(self.roots)
+        named = self._named_tree(session.name)
+        if named is not None:
+            tops.append(named)
+        recorded = (self.trees or {}).get(session.name)
+        if recorded and Path(recorded).is_absolute() and self._seat_shaped(Path(recorded)):
+            tops.append(Path(recorded))   # a free-text record widens nothing unless it is seat-tree shaped
+        return any(_under(session.cwd, top) for top in tops)
 
 
 def _places(places) -> Places:
@@ -194,11 +234,6 @@ def last_session(sessions: list[Session], name: str, places) -> Session | None:
     places = _places(places)
     mine = [session for session in sessions if session.name == name and session.short_id and places.holds(session)]
     return max(mine, key=lambda session: session.started_at_ms or 0) if mine else None
-
-
-def tree_gone(session: Session) -> bool:
-    """The directory the session worked in is no longer there."""
-    return not Path(session.cwd).is_dir()
 
 
 class Explainer:
@@ -238,7 +273,7 @@ class Explainer:
             if retired is not None and not (retired.at is not None and started
                                             and retired.at.timestamp() * 1000 < started):
                 # a line from before this session started is an older one's
-                said = reason(name, retired, self.now, tree_gone=tree_gone(session))
+                said = reason(name, retired, self.now, tree_gone=_places(self.roots).tree_gone(name))
         except Exception:  # noqa: BLE001 - a hint; the view says what it said before
             said = ""
         self._said[name] = said
@@ -258,10 +293,23 @@ def places_of(ledger) -> Places:
     except Exception:  # noqa: BLE001 - seat trees are then known by their rows alone
         main = None
     trees: dict = {}
+    ids: dict = {}
     for row in ledger.rows().values():
-        if row.owner and row.tree:
-            trees.setdefault(row.owner, []).append(row.tree)
-    return Places(roots=tuple(roots), main=main, posts=ledger.posts, trees=trees)
+        if row.is_open and row.state == "reserved" and row.owner:
+            if row.tree:
+                trees[row.owner] = row.tree
+            if row.session_id:
+                ids.setdefault(row.owner, set()).add(row.session_id)
+    try:   # the person's own session, recorded as leading under a seat's name (`flotilla spawn --lead`)
+        from flotilla.core import paths
+        from flotilla.core.storage import LocalLogStore
+        from flotilla.fleet import lead
+        for item in LocalLogStore(paths.state_dir() / "fleet").read(lead.KEY).records:
+            if isinstance(item, dict) and item.get("session") and item.get("name"):
+                ids.setdefault(str(item["name"]), set()).add(str(item["session"]))
+    except Exception:  # noqa: BLE001 - the rows alone, rather than nothing
+        pass
+    return Places(roots=tuple(roots), main=main, posts=ledger.posts, trees=trees, ids=ids)
 
 
 def explainer(ledger, now: dt.datetime | None = None) -> Explainer:

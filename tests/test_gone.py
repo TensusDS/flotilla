@@ -164,23 +164,50 @@ def test_a_missing_log_or_census_changes_nothing(tmp_path, monkeypatch):
     assert gone.Explainer([tmp_path], now=NOW, log=SETTLED)("main session 1") == ""
 
 
-def test_a_seat_whose_tree_was_removed_is_still_this_projects_and_said_to_have_lost_it(tmp_path):
-    """Seat trees are siblings of the main checkout (`launch.seat_for`); a removed one is in no `git worktree
-    list`, and the seat is still found by its tree's name (review of a056ca0, 3)."""
+def test_a_seat_whose_tree_was_removed_is_said_to_have_lost_it(tmp_path):
+    """What spawn really makes: the session runs in the main checkout, its tree beside it is recorded on the post
+    row. Whether the tree is gone is judged by that tree - or `launch.seat_for`'s when the row records none - never
+    by the session's directory (second review of a056ca0, A)."""
     from watchkit import posts
     main = tmp_path / "app"
     main.mkdir()
-    gone_tree = stopped("main session 1", "f0654558", tmp_path / "app-main-1" / "src", started=1)
+    tree = tmp_path / "app-main-1"   # removed: never made here
+    in_main = stopped("main session 1", "f0654558", main, started=1)
+
+    def said(places):
+        return gone.Explainer(places, now=NOW, sessions=[in_main], log=SETTLED)("main session 1")
+    recorded = gone.Places(roots=(main,), trees={"main session 1": str(tree)})
+    named = gone.Places(roots=(main,), main=main, posts=posts(tmp_path))
+    for places in (recorded, named):
+        assert said(places).startswith("retired by the Claude Code daemon after 8 h idle at 07:09 UTC; its tree is "
+                                       "gone, so it cannot be revived")
+        assert "flotilla revive" not in said(places)
+    assert "flotilla revive" in said(gone.Places(roots=(main,)))   # no tree known: nothing said about it
+    tree.mkdir()
+    assert "flotilla revive" in said(recorded) and "flotilla revive" in said(named)
+
+
+def test_a_seat_tree_beside_the_checkout_is_this_projects_but_a_nested_repository_or_a_wide_record_is_not(
+        tmp_path):
+    """A session in a removed seat tree still counts by its name; a repository nested inside the checkout does not
+    (as `project._inside`), and a row's free-text tree widens nothing unless it is seat-tree shaped (second review
+    of a056ca0, D)."""
+    from watchkit import posts
+    main = tmp_path / "app"
+    (main / "vendor" / "lib" / ".git").mkdir(parents=True)
     places = gone.Places(roots=(main,), main=main, posts=posts(tmp_path))
-    assert gone.in_project(gone_tree, places) and not gone.in_project(gone_tree, [main])
+    assert gone.in_project(stopped("main session 1", "x", tmp_path / "app-main-1" / "src"), places)
+    assert not gone.in_project(stopped("main session 1", "x", tmp_path / "app-main-1"), [main])
     assert not gone.in_project(stopped("main session 1", "x", tmp_path / "app-review-1"), places)   # not its post's
     assert not gone.in_project(stopped("main session 1", "x", tmp_path / "app-main-12"), places)
-    recorded = gone.Places(roots=(main,), trees={"main session 1": [str(tmp_path / "elsewhere")]})
-    assert gone.in_project(stopped("main session 1", "x", tmp_path / "elsewhere"), recorded)
-    said = gone.Explainer(places, now=NOW, sessions=[gone_tree], log=SETTLED)("main session 1")
-    assert said.startswith("retired by the Claude Code daemon after 8 h idle at 07:09 UTC; its tree is gone, so it "
-                           "cannot be revived")
-    assert "flotilla revive" not in said
+    assert gone.in_project(stopped("main session 1", "x", main / "vendor"), places)
+    assert not gone.in_project(stopped("main session 1", "x", main / "vendor" / "lib" / "src"), places)
+    for wide in ("/", str(tmp_path), str(tmp_path / "elsewhere")):
+        recorded = gone.Places(roots=(main,), main=main, posts=posts(tmp_path), trees={"main session 1": wide})
+        assert not gone.in_project(stopped("main session 1", "x", tmp_path / "elsewhere"), recorded), wide
+    shaped = gone.Places(roots=(main,), main=main, posts=posts(tmp_path),
+                         trees={"main session 1": str(tmp_path / "app-main-7")})
+    assert gone.in_project(stopped("main session 1", "x", tmp_path / "app-main-7"), shaped)
 
 
 def test_the_explainer_asks_once_and_only_when_asked(tmp_path, monkeypatch):

@@ -59,10 +59,11 @@ class World:
         return subprocess.CompletedProcess(cmd, 0, "respawned", "")
 
 
-def ledger_of(tmp_path, seats=("main session 1",)):
-    """A ledger whose post rows hold `seats`: a seat retired on purpose has its post released and no row here."""
+def ledger_of(tmp_path, seats=("main session 1",), **fields):
+    """A ledger whose post rows hold `seats` (with `fields`, such as the `tree` spawn records): a seat retired on
+    purpose has its post released and no row here."""
     from watchkit import posts, row
-    found = {f"r{index}": row(id=f"r{index}", branch=f"post/{index}", owner=name, state="reserved")
+    found = {f"r{index}": row(id=f"r{index}", branch=f"post/{index}", owner=name, state="reserved", **fields)
              for index, name in enumerate(seats)}
     return SimpleNamespace(posts=posts(tmp_path), root=tmp_path / "app", rows=lambda: found)
 
@@ -79,8 +80,8 @@ def test_a_retired_seat_is_respawned_and_seen_alive_again(tmp_path):
     ok, lines = call(tmp_path, world)
     assert ok and world.ran == [["claude", "respawn", "f0654558"]]
     assert lines == ["revived main session 1 (f0654558) with its context (`claude respawn f0654558`). It runs no "
-                     "turn until it gets a message: send it a letter saying what to resume - that turn's stop also "
-                     "sets its keep-alive."]
+                     "turn until it gets a message: send it a letter saying what to resume - if it has open work, "
+                     "that turn's stop also sets its keep-alive."]
 
 
 def test_the_seats_latest_session_in_this_project_is_the_one_respawned(tmp_path):
@@ -158,33 +159,80 @@ def test_another_projects_live_seat_of_the_same_name_is_neither_a_refusal_nor_th
 
 def test_a_live_session_of_the_same_name_in_this_project_is_refused(tmp_path):
     world = World(tmp_path, live=[alive("main session 1", "abc00002", tmp_path / "app")])
-    with pytest.raises(reviving.ReviveRefused, match="already works in this project \\(abc00002\\)"):
+    with pytest.raises(reviving.ReviveRefused, match="already runs \\(abc00002\\)"):
         call(tmp_path, world)
     assert world.ran == []
 
 
 def test_a_seat_retired_on_purpose_is_not_revived(tmp_path):
     world = World(tmp_path)
-    with pytest.raises(reviving.ReviveRefused, match="holds no post seat: it was retired on purpose") as refused:
+    with pytest.raises(reviving.ReviveRefused, match="holds no open post seat") as refused:
         call(tmp_path, world, ledger=ledger_of(tmp_path, seats=()))
+    said = str(refused.value)   # never raised, released on purpose, or a helper still running after `helper done`
+    assert "never raised" in said and "flotilla retire" in said and "helper done" in said
+    assert "nothing to revive" in said
     assert "flotilla spawn --fill" in str(refused.value) and "flotilla work adopt" in str(refused.value)
     assert world.ran == []
 
 
-def test_a_seat_whose_tree_is_gone_is_found_and_not_respawned(tmp_path):
-    """Seat trees sit beside the main checkout (`launch.seat_for`): once removed, the seat is still this project's
-    by its tree's name, and revive says the tree is gone rather than that no session belongs here (review, 3)."""
+def test_a_seat_whose_tree_is_gone_is_not_respawned(tmp_path):
+    """What spawn really makes: the session runs in the main checkout (`cwd=str(main)`), and its tree, beside it,
+    is recorded on the post row. Once that tree is removed, revive says so (second review of a056ca0, A)."""
     from flotilla.fleet import gone
     from watchkit import posts
     main = tmp_path / "app"
     tree = tmp_path / "app-main-1"   # removed: never made here
-    world = World(tmp_path, every=[stopped("main session 1", "f0654558", tree)])
-    places = gone.Places(roots=(main,), main=main, posts=posts(tmp_path))
-    with pytest.raises(reviving.ReviveRefused, match="tree .* is gone") as refused:
-        call(tmp_path, world, places=places)
+    world = World(tmp_path)          # its stopped session ran in the main checkout
+    with pytest.raises(reviving.ReviveRefused, match="tree .*app-main-1 is gone") as refused:
+        call(tmp_path, world, ledger=ledger_of(tmp_path, tree=str(tree)))
     assert "flotilla spawn --fill" in str(refused.value) and world.ran == []
-    with pytest.raises(reviving.ReviveRefused, match="no stopped session named"):
-        call(tmp_path, World(tmp_path, every=[stopped("main session 1", "f0654558", tree)]), places=[main])
+    unrecorded = gone.Places(roots=(main,), main=main, posts=posts(tmp_path))   # the row names none: seat_for's
+    with pytest.raises(reviving.ReviveRefused, match="tree .*app-main-1 is gone"):
+        call(tmp_path, World(tmp_path), places=unrecorded)
+    tree.mkdir()
+    assert call(tmp_path, World(tmp_path), ledger=ledger_of(tmp_path, tree=str(tree)))[0]
+    assert call(tmp_path, World(tmp_path), places=unrecorded)[0]
+
+
+def test_a_live_session_the_ledger_names_for_the_seat_is_refused_wherever_it_runs(tmp_path):
+    """A session started outside the repository - the person's own, leading - is not found by its directory; the
+    post row's recorded session, or the lead's record, still names it (second review of a056ca0, B)."""
+    from flotilla.fleet import gone
+    elsewhere = alive("main session 1", "11ead001", tmp_path / "home")
+    recorded = ledger_of(tmp_path, session_id="sid-11ead001")
+    world = World(tmp_path, live=[elsewhere])
+    with pytest.raises(reviving.ReviveRefused, match="already runs .*11ead001"):
+        call(tmp_path, world, ledger=recorded)
+    led = gone.Places(roots=(world.root,), ids={"main session 1": {"sid-11ead001"}})
+    with pytest.raises(reviving.ReviveRefused, match="already runs .*11ead001"):
+        call(tmp_path, World(tmp_path, live=[elsewhere]), places=led)
+    assert world.ran == []
+    assert call(tmp_path, World(tmp_path, live=[elsewhere]))[0]   # named by nothing here: another project's
+
+
+def test_the_fleets_census_asks_after_its_own_held_seat_beside_another_projects_namesake(tmp_path, monkeypatch):
+    """The held-at-start probe asked only names the census missed machine-wide: another project's live seat of the
+    same name hid this project's held one, which revive would then respawn (second review of a056ca0, C)."""
+    import dataclasses
+    from fleetkit import FakeClaude
+    from flotilla.fleet import commands as fleet_commands
+    from test_fleet_retire import raised_world
+    fake = FakeClaude(held_on="New MCP server found in this project: mint")
+    root, ledger, seat = raised_world(tmp_path, fake)
+    ours = next(s for s in fake.sessions if s.name == "main session 1")
+    namesake = dataclasses.replace(ours, session_id="sid-other1", short_id="other1", pid=777, held_on=None,
+                                   cwd=str(tmp_path / "other-project"))
+    stranger = dataclasses.replace(ours, session_id="sid-other2", short_id="other2", cwd=str(tmp_path / "other"))
+    asked = []
+
+    def held_at_start(names, **kw):
+        asked.append(set(names))
+        return [s for s in (ours, stranger) if s.name in names]
+    monkeypatch.setattr("flotilla.core.census.held_at_start", held_at_start)
+    found = fleet_commands.census_for(ledger, base=lambda: [namesake])()
+    assert asked == [{"main session 1"}]
+    assert [s.short_id for s in found] == ["other1", ours.short_id]   # not the other project's held one
+
 
 
 def test_a_working_seat_may_not_revive_another(tmp_path):

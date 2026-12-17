@@ -35,9 +35,28 @@ def census_for(ledger, base=None):
 
     def ask():
         sessions = (base or census)()
-        listed = {item.name for item in sessions}
-        missing = {row.owner for row in retire.post_rows(ledger) if row.owner and row.owner not in listed}
-        return sessions + census_module.held_at_start(missing) if missing else sessions
+        seats = {row.owner: row for row in retire.post_rows(ledger) if row.owner}
+        roots: list = []
+
+        def ours(item) -> bool:
+            """The session is this project's seat of its name: its recorded session, or one working in the
+            repository - the census is machine-wide, and another project's seat may carry the same name."""
+            from flotilla.ledger import project
+            row = seats.get(item.name)
+            if row is None:
+                return False
+            if row.session_id and item.session_id == row.session_id:
+                return True
+            if not item.cwd:
+                return True   # a census entry with no directory cannot be placed: by its name, as before
+            if not roots:
+                roots.extend(project.roots(ledger.root, run=ledger.run))
+            return project._inside(item.cwd, roots)
+        listed = {item.name for item in sessions if item.name in seats and ours(item)}
+        missing = set(seats) - listed
+        if not missing:
+            return sessions
+        return sessions + [item for item in census_module.held_at_start(missing) if ours(item)]
     return ask
 
 
