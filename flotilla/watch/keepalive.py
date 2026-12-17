@@ -12,9 +12,13 @@ one keep-alive task: a one-shot `CronCreate` job whose prompt starts with MARKER
   the seat's own tasks are never named;
 - anything it cannot tell - no `session_crons`, the census or the ledger unreadable - asks for nothing.
 
-Open work: for a seat, an open row other than a post row that it owns, reads (handed or returned for fixes) or
-holds the move on, waits included; for the orchestrator, any open row other than a post row, or a question that
-waits on the person in the broker's queue.
+Open work: for a seat, an open row other than a post row that it owns, reads (handed or returned for fixes),
+holds the move on, or whose recorded wait names it (a builder waits on it for an answer), waits included; for the
+orchestrator, any open row other than a post row, or a question that waits on the person in the broker's queue.
+
+With `keep_alive_hours = N` the seat is retired about N hours after its last real turn: the last task fires at
+last turn + N - DAEMON_IDLE, and the daemon's own idle clock runs from that firing. A limit of DAEMON_IDLE (8 h) or
+less asks for no task: the daemon's own clock already retires the seat by then.
 """
 
 from __future__ import annotations
@@ -30,6 +34,11 @@ MARKER = "flotilla keep-alive:"
 #: How far ahead a keep-alive task is set. A task due 20 h ahead was measured to keep a seat; one six days ahead
 #: is being measured. One place to change it when that probe reports.
 HORIZON = dt.timedelta(days=6)
+#: How long the Claude Code daemon lets a background session stand idle before it retires it: 8 h, measured on
+#: 2.1.350 (hundreds of `bg retire <id>: settled, idle 8h` lines). A fired keep-alive task is itself a turn, and the
+#: daemon's idle clock starts again after it; so a seat kept at most N hours after its last real turn has its last
+#: task fire at N - DAEMON_IDLE, and a limit of DAEMON_IDLE or less needs no task at all.
+DAEMON_IDLE = dt.timedelta(hours=8)
 WORK, OFF = "work", "off"
 MODES = (WORK, OFF)
 #: Minutes a fire time never falls on: most scheduled jobs on a machine start there.
@@ -59,6 +68,8 @@ def settings(profile: dict) -> Settings:
     watch = profile.get("watch") if isinstance(profile.get("watch"), dict) else {}
     notes = []
     mode = watch.get("keep_alive", WORK)
+    if isinstance(mode, bool):   # `keep_alive = false`, as `stop_guard = false` is written beside it
+        mode = WORK if mode else OFF
     if mode not in MODES:
         notes.append(f"`[watch] keep_alive` = {mode!r} is not \"work\" or \"off\"; \"work\" is used")
         mode = WORK
@@ -93,19 +104,21 @@ def open_work(ctx, name: str, post) -> bool | None:
     from flotilla.watch.whose import holds_move
     for row in work:
         if row.owner == name or (row.reader == name and row.state in views.READING) \
-                or holds_move(row, ctx.profile, name, post.name, rows):
+                or row.waiting_on.strip() == name or holds_move(row, ctx.profile, name, post.name, rows):
             return True
     return False
 
 
 def fire_at(now: dt.datetime, hours: int, last_turn: dt.datetime | None) -> dt.datetime | None:
     """When the keep-alive task fires, in local time to the minute: now + HORIZON, or with a limit the last real
-    turn + `hours`, capped at the horizon; never at a crowded minute. None when the window is over."""
+    turn + `hours` - DAEMON_IDLE, capped at the horizon, since the daemon's idle clock runs from that firing; never at
+    a crowded minute. None when no task is needed: the window is over, or the limit is no longer than DAEMON_IDLE."""
     target = now + HORIZON
     if hours:
-        if last_turn is None:
+        limit = dt.timedelta(hours=hours)
+        if last_turn is None or limit <= DAEMON_IDLE:
             return None
-        target = min(target, last_turn + dt.timedelta(hours=hours))
+        target = min(target, last_turn + limit - DAEMON_IDLE)
     target = target.astimezone(dt.timezone.utc).replace(second=0, microsecond=0)
     if target.astimezone().minute in CROWDED_MINUTES:
         target -= dt.timedelta(minutes=1)

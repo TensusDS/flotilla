@@ -441,9 +441,10 @@ quiet.
 **A seat that waits is kept alive.** Claude Code's daemon retires a background session after it has stood idle
 for hours (eight, in the daemon logs seen so far), and a seat spends most of its life waiting - for a letter, a
 reader, you. A retired seat loses its context, and a letter sent to it goes unread. So while a seat has open work -
-a row it owns, reads or holds the move on, waits included; for the orchestrator, any open row or a question waiting
+a row it owns, reads or holds the move on, or whose wait names it, waits included; for the orchestrator, any open row or a question waiting
 on you - it holds one scheduled task of Claude Code's (`CronCreate`, kept in the session's memory), which keeps the
-daemon away and costs nothing until it fires, six days on. flotilla's Stop hook names the exact call for the seat
+daemon away and costs nothing until it fires, six days on (a constant still being measured: a task due 20 hours
+ahead was measured to keep a seat, one due six days ahead is being measured). flotilla's Stop hook names the exact call for the seat
 to make, and asks it to delete the task (`CronDelete`) once its work is done, so an idle seat with nothing to do may
 still be retired. When the task fires, the seat ends that turn at once and the hook asks for the next one. A seat
 that holds a scheduled task of its own is asked for nothing: any pending task keeps the daemon away. It is set in
@@ -452,11 +453,14 @@ the profile:
 ```toml
 [watch]
 keep_alive = "work"        # "work" (default): while the seat has open work or waits on you; "off": never
-keep_alive_hours = 0       # 0 (default): no time limit; N: at most N hours after the seat's last real turn
+keep_alive_hours = 0       # 0 (default): no time limit; N: retired about N hours after its last real turn
 ```
 
-`"off"` asks for nothing and leaves a task already there alone. A value flotilla cannot read falls back to the
-default, and `flotilla fleet` says so.
+`"off"` (or `false`) asks for nothing and leaves a task already there alone; `true` means `"work"`. With a limit,
+the seat is retired about N hours after its last real turn: the last task fires 8 hours before that, and the
+daemon's own idle clock, which starts again after the firing, retires it. A limit of 8 hours or less has no effect
+beyond the daemon's own: no task is asked for. A value flotilla cannot read falls back to the default, and
+`flotilla fleet` says so.
 
 **A seat that is gone says why.** Where `flotilla fleet`, `flotilla status` and `flotilla watch --once` say a seat
 is not running, they add what Claude Code's daemon did to it, when its log says: `not running: retired by the Claude

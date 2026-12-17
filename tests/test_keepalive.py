@@ -126,21 +126,31 @@ def turn_at(tmp_path, session_id, at):
     keepalive.record_turn(tmp_path / "flotilla-state", session_id, at)
 
 
-def test_with_a_time_limit_the_task_fires_that_long_after_the_last_real_turn(tmp_path):
-    ctx = seat(tmp_path, profile=with_watch(keep_alive_hours=2))
+def test_with_a_time_limit_the_last_task_fires_the_daemons_idle_time_before_the_limit(tmp_path):
+    """The firing is a turn, and the daemon's 8 h idle clock runs from it: a seat kept at most 10 h after its last
+    real turn has its task fire 2 h after that turn, and is retired about 10 h after it."""
+    ctx = seat(tmp_path, profile=with_watch(keep_alive_hours=10))
     turn_at(tmp_path, ctx.session_id, NOW - dt.timedelta(minutes=50))
     said = stop(tmp_path, ctx, IDLE)
-    assert 'cron="10 13 27 9 *"' in said["reason"]   # 11:10 + 2 h
+    assert 'cron="10 13 27 9 *"' in said["reason"]   # 11:10 + 10 h - 8 h
 
 
 def test_a_time_limit_whose_window_is_over_asks_for_nothing(tmp_path):
-    ctx = seat(tmp_path, profile=with_watch(keep_alive_hours=2))
-    turn_at(tmp_path, ctx.session_id, NOW - dt.timedelta(hours=3))
+    ctx = seat(tmp_path, profile=with_watch(keep_alive_hours=10))
+    turn_at(tmp_path, ctx.session_id, NOW - dt.timedelta(hours=3))   # 09:00 + 2 h is past
+    assert stop(tmp_path, ctx, IDLE) is None
+
+
+@pytest.mark.parametrize("hours", [1, 8])
+def test_a_time_limit_within_the_daemons_idle_time_asks_for_nothing(tmp_path, hours):
+    """The daemon's own clock retires the seat 8 h after its last turn: a shorter limit needs no task."""
+    ctx = seat(tmp_path, profile=with_watch(keep_alive_hours=hours))
+    turn_at(tmp_path, ctx.session_id, NOW)
     assert stop(tmp_path, ctx, IDLE) is None
 
 
 def test_a_time_limit_with_no_recorded_turn_asks_for_nothing(tmp_path):
-    assert stop(tmp_path, seat(tmp_path, profile=with_watch(keep_alive_hours=2)), IDLE) is None
+    assert stop(tmp_path, seat(tmp_path, profile=with_watch(keep_alive_hours=10)), IDLE) is None
 
 
 def test_a_time_limit_is_capped_at_the_horizon(tmp_path):
@@ -154,7 +164,8 @@ def test_a_time_limit_is_capped_at_the_horizon(tmp_path):
     ({}, "work", 0, 0),
     ({"keep_alive": "off", "keep_alive_hours": "12"}, "off", 12, 0),
     ({"keep_alive": "sometimes"}, "work", 0, 1),
-    ({"keep_alive": False, "keep_alive_hours": -3}, "work", 0, 2),
+    ({"keep_alive": False, "keep_alive_hours": -3}, "off", 0, 1),
+    ({"keep_alive": True}, "work", 0, 0),
     ({"keep_alive_hours": 1.5}, "work", 0, 1),
 ])
 def test_the_settings_fall_back_to_their_defaults_and_say_so(watch, mode, hours, noted):
@@ -260,6 +271,12 @@ def test_a_reader_whose_reading_is_done_has_no_open_work_there(tmp_path):
     assert stop(tmp_path, seat(tmp_path, "review session 1", rows_=accepted), IDLE) is None
 
 
+def test_a_seat_a_builder_waits_on_has_open_work(tmp_path):
+    asked = rows(row(owner="main session 2", waiting_on="review session 1", note="is the schema right?"))
+    said = stop(tmp_path, seat(tmp_path, "review session 1", rows_=asked), IDLE)
+    assert "CronCreate(" in said["reason"]
+
+
 def test_a_seat_is_not_kept_alive_by_other_seats_work(tmp_path):
     others = rows(row(owner="main session 2", waiting_on="the person", note="asked"))
     assert stop(tmp_path, seat(tmp_path, "main session 1", rows_=others), IDLE) is None
@@ -301,6 +318,24 @@ def test_a_real_turn_is_recorded_and_the_keep_alive_firing_is_not(tmp_path):
     assert keepalive.last_turn(state, ctx.session_id) == NOW
     prompt(tmp_path, ctx, keepalive.PROMPT, now=NOW + dt.timedelta(days=6))
     assert keepalive.last_turn(state, ctx.session_id) == NOW
+
+
+def test_the_keep_alive_firing_turn_is_told_nothing_and_is_not_the_persons(tmp_path):
+    from flotilla.watch import shown
+    handed = rows(row(state="handed", reader="review session 1", tip="abc1234def"))
+    ctx = seat(tmp_path, "review session 1", rows_=handed)
+    onboarded(tmp_path)
+
+    def said(text):
+        out = io.StringIO()
+        data = {"cwd": str(tmp_path), "session_id": ctx.session_id, "prompt": text, "prompt_id": "p1"}
+        assert hooks.run_hook("prompt", io.StringIO(json.dumps(data)), out=out, gather=lambda root, sid: ctx,
+                              now=NOW) == 0
+        return out.getvalue()
+    assert said(keepalive.PROMPT) == ""
+    assert not shown._pending_path(tmp_path / "state", ctx.session_id).exists()   # no turn held for the person
+    assert not shown.persons_prompt(keepalive.PROMPT) and shown.KEEP_ALIVE == keepalive.MARKER
+    assert "your move" in said("a letter: feat/x is yours to read")   # a real turn is told as before
 
 
 def test_the_turns_record_keeps_each_session_once_and_forgets_old_ones(tmp_path):

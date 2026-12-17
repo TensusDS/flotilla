@@ -502,6 +502,9 @@ def _fleet_key(item) -> str:
 
 
 def _prompt(ctx, payload, out, now) -> int:
+    from flotilla.watch import keepalive
+    if keepalive.is_marker_prompt(payload.get("prompt")):
+        return 0   # the keep-alive task's own firing: its turn stays empty, with nothing to act on
     from flotilla.core import paths
     from flotilla.core.storage import LocalLogStore
     from flotilla.fleet import lead

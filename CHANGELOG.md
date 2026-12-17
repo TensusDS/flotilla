@@ -9,11 +9,13 @@ Claude Code's daemon retires a background session after it has stood idle for ho
 reader or you lost its context that way, and `flotilla fleet` said only `not running` (issue #12).
 
 - **A seat with open work is kept alive.** Its Stop hook asks it to hold one scheduled task (`CronCreate`, with a
-  prompt starting `flotilla keep-alive:`), which keeps the daemon away and costs nothing until it fires six days
-  later; once the seat's work is done, it is asked to delete it. The orchestrator is kept while any row is open or
-  a question waits on you. Set it under `[watch]` in the profile: `keep_alive = "work"` (default) or `"off"`, and
-  `keep_alive_hours = N` for at most N hours after the seat's last real turn. The Stop guard does not count this
-  task as something that will wake a seat.
+  prompt starting `flotilla keep-alive:`), which keeps the daemon away and costs nothing until it fires - six days
+  later, a constant still being measured (a task due 20 hours ahead was measured to keep a seat); once the seat's
+  work is done, it is asked to delete it. The orchestrator is kept while any row is open or a question waits on
+  you. Set it under `[watch]` in the profile: `keep_alive = "work"` (default, or `true`) or `"off"` (or `false`),
+  and `keep_alive_hours = N` to have a seat retired about N hours after its last real turn; a limit of 8 hours or
+  less has no effect beyond the daemon's own idle clock. The Stop guard does not count this task as something that
+  will wake a seat.
 - **A gone seat says why.** `flotilla fleet`, `flotilla status` and `flotilla watch --once` add the daemon's reason
   where they say a seat is not running - `retired by the Claude Code daemon after 8 h idle at 07:09 UTC`, or
   `stopped ... for low memory` - read from the end of Claude Code's `daemon.log`.

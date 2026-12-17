@@ -33,7 +33,7 @@ not, a letter sent to a retired seat is never read, and `flotilla fleet` says on
 - It is **a setting in the project's profile**. The default keeps a seat alive **while it has open work in the
   ledger or waits on the person**; a time limit can be set instead.
 - Issue #12's original proposal (a message every 30 min) is not built: a message wakes the seat and re-reads its
-  whole context, a scheduled task does not.
+  whole context, a scheduled task does not until it fires.
 
 ## Part 1: the keep-alive
 
@@ -43,11 +43,13 @@ In `.flotilla/project.toml`, section `[watch]`, next to `stop_guard`:
 
 ```toml
 [watch]
-keep_alive = "work"        # "work" (default): while the seat has open work or waits on the person; "off"
-keep_alive_hours = 0       # 0 (default): no time limit; N: at most N hours after the seat's last turn
+keep_alive = "work"        # "work" (default, or true): while the seat has open work or waits on the person;
+                           # "off" (or false)
+keep_alive_hours = 0       # 0 (default): no time limit; N: retired about N hours after the seat's last real turn
 ```
 
-An unknown value of `keep_alive` falls back to `"work"` and the fleet view says so once (the way `whole_number`
+A TOML boolean reads as `true` = `"work"`, `false` = `"off"`, the way `stop_guard = false` is written beside it.
+Another unknown value of `keep_alive` falls back to `"work"` and the fleet view says so once (the way `whole_number`
 falls back); a `keep_alive_hours` that is not a whole number falls back to 0 the same way.
 
 ### Which seat is kept alive
@@ -56,9 +58,11 @@ Only a **background** session that holds a post in this project's fleet (an inte
 front of it and is never retired). It is kept alive while it **has open work**:
 
 - **a seat other than the orchestrator:** an open row that is not a post row (`reserved`) and names it as the
-  owner, the named reader, or the one who holds the move (`whose.holds_move`), waits included. The owner counts so
-  that a builder whose work is in review is still there when the review sends it back; the reader counts so that a
-  reviewer named on handed work is there when the letter comes.
+  owner, the named reader (while the row is handed or returned for fixes), the one who holds the move
+  (`whose.holds_move`), or the one its recorded wait names, waits included. The owner counts so that a builder
+  whose work is in review is still there when the review sends it back; the reader counts so that a reviewer named
+  on handed work is there when the letter comes; the one a wait names, so that a builder waiting on it for an
+  answer gets one.
 - **the orchestrator:** any open row in the project's ledger that is not a post row, or a question waiting on the
   person in the broker's queue. The orchestrator answers for the whole fleet, and the longest waits are the
   person's.
@@ -81,10 +85,14 @@ At each Stop of such a seat, the hook reads `session_crons`:
 3. Otherwise nothing.
 
 **The fire time.** `HORIZON` is a constant of 6 days (one place to change it after the far probe reports).
+`DAEMON_IDLE` is the daemon's idle threshold, 8 hours as measured on 2.1.350. A fired task is itself a turn, and
+the daemon's idle clock starts again after it (review of a056ca0).
 
 - `keep_alive_hours = 0`: now + `HORIZON`.
-- `keep_alive_hours = N`: the seat's last real turn + N hours, capped at now + `HORIZON`. If that time has passed,
-  the window is over: no task is asked for, and the daemon's own idle clock runs from there.
+- `keep_alive_hours = N`: the seat's last real turn + N hours - `DAEMON_IDLE`, capped at now + `HORIZON`; the
+  daemon's own clock then retires the seat about N hours after its last real turn. If that time has passed, the
+  window is over: no task is asked for. With N of `DAEMON_IDLE` or less no task is ever asked for: the daemon's own
+  clock already retires the seat by then, so such a limit has no effect beyond the daemon's own.
 
 **The last real turn** is the start of the last turn that was not started by the keep-alive task's own firing:
 a letter, the person's message, a task's end. The UserPromptSubmit hook records it per session in the fleet's
