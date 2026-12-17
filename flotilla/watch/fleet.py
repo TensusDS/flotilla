@@ -27,7 +27,7 @@ LIMITED, ALL_LIMITED = "limited", "all-limited"
 IDLE_SEAT_MINUTES = 60
 PILE_MOVES = 3   # this many moves of one seat nobody waits on, while a peer of its post holds none
 SEATS = "seats"
-SEATS_HINT = ("`flotilla revive \"<name>\"` brings back one Claude Code's daemon retired, with its context; "
+SEATS_HINT = ("`flotilla revive \"<name>\"` brings back one that Claude Code's daemon retired, with its context; "
               "`flotilla spawn --fill` raises them again (dry run first, and the person's yes); `flotilla fleet` lists "
               "them and says why each is gone, `flotilla fleet down` stands the fleet down")
 THE_PERSON = "the person"
@@ -111,7 +111,7 @@ def fleet(rows: dict, profile: dict, sessions, *, post_of, former_of=None, break
     limited = {name: found for name, found in (limited or {}).items() if name in live}
     everyone = census if census is not None else live   # waits are asked of the whole census, not the project
     found_all = views.deviations(rows, profile, live, post_of=post_of, former_of=former_of, census=everyone,
-                                 gone_why=gone_why)
+                                 gone_why=gone_why, explain_empty=False)   # empty seats: one line of names below
     items = [Item(DEVIATION, found["branch"], f"{found['kind']}: {found['why']}", since_of(rows, found["branch"]),
                   who=found["kind"])
              for found in found_all if found["kind"] != "seat_empty"]

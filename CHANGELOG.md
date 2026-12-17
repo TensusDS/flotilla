@@ -20,8 +20,9 @@ reader or you lost its context that way, and `flotilla fleet` said only `not run
   where they say a seat is not running - `retired by the Claude Code daemon after 8 h idle at 07:09 UTC`, or
   `stopped ... for low memory` - read from the end of Claude Code's `daemon.log`.
 - **`flotilla revive "<seat>"`** brings a retired seat back with its context (`claude respawn`), and waits for the
-  census to show it alive. The orchestrator template moves to version 35: it revives a gone seat before it raises a
-  new one or adopts its work.
+  census to show that session alive; the seat then waits for a letter saying what to resume. It refuses a seat
+  retired on purpose, one whose tree is gone, and one with no stopped session in this project. The orchestrator
+  template moves to version 35: it revives a gone seat before it raises a new one or adopts its work.
 
 ## 0.34.1 - 2026-12-12
 

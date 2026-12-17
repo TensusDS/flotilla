@@ -247,11 +247,13 @@ def handover_hint(row: Row, mover: str, rows: dict[str, Row], live: set[str], po
 
 
 def deviations(rows: dict[str, Row], profile: dict, live: set[str] | None = None, finished=None,
-               post_of=None, former_of=None, census: set[str] | None = None, gone_why=None) -> list[dict]:
+               post_of=None, former_of=None, census: set[str] | None = None, gone_why=None,
+               explain_empty: bool = True) -> list[dict]:
     """`census` is every live session, for asking whether a waited-on session is gone; `live` may be narrowed to
     the project's members, and a session alive in another repository is not gone (review of 0.7.6, I1).
     `gone_why(name)`, when given, says why a session that is not alive is gone ("" when it cannot say); it is asked
-    only for a session a deviation names as gone (`flotilla.fleet.gone`)."""
+    only for a session a deviation names as gone (`flotilla.fleet.gone`) - for an empty post seat only with
+    `explain_empty`, since the watch folds those into one line of names."""
     found = []
 
     def why_gone(name: str) -> str:
@@ -295,7 +297,7 @@ def deviations(rows: dict[str, Row], profile: dict, live: set[str] | None = None
         if live is not None and mover and not mover.startswith("the ") and mover not in live:
             if row.state == "reserved":   # a post seat, not a move anyone owes (F8, F27)
                 add("seat_empty", mover, f"the post seat is held for {mover}, and that session is not alive"
-                                         + why_gone(mover))
+                                         + (why_gone(mover) if explain_empty else ""))
             else:
                 add("mover_gone", mover, f"the move is {mover}'s, and that session is not alive" + why_gone(mover)
                                          + handover_hint(row, mover, rows, live, post_of, former_of))

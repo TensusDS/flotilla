@@ -191,5 +191,5 @@ def gather(root, session_id: str, *, census=None, open_ledger=None, parent_of=No
         ctx.project = project.members(ctx.sessions, ctx.rows, roots)
         if gone_reasons:
             from flotilla.fleet import gone
-            ctx.gone_why = gone.Explainer(roots)
+            ctx.gone_why = gone.explainer(ctx.ledger)   # where the project works: asked only when needed
     return ctx

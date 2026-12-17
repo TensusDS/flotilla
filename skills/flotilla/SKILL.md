@@ -116,7 +116,8 @@ someone else. The Stop guard blocks a background session that tries to stop whil
 flight and no wait recorded; answer it the same way, never by stopping again. If you are the orchestrator, a line
 headed "flotilla - the fleet" names dropped balls: message the session it names. A seat `flotilla fleet` shows
 `not running`, retired by Claude Code's daemon, is brought back with its context by `flotilla revive "<name>"`:
-do that before raising a new seat and `flotilla work adopt`.
+do that before raising a new seat and `flotilla work adopt`, then send it a letter saying what to resume - it runs
+no turn until a message comes.
 
 A Stop block headed "flotilla keep-alive:" names one call: `CronCreate(...)` while you have open work and nothing
 scheduled, so Claude Code does not retire your session and lose its context, or `CronDelete(id=...)` once your work

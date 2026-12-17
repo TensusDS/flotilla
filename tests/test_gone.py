@@ -164,6 +164,25 @@ def test_a_missing_log_or_census_changes_nothing(tmp_path, monkeypatch):
     assert gone.Explainer([tmp_path], now=NOW, log=SETTLED)("main session 1") == ""
 
 
+def test_a_seat_whose_tree_was_removed_is_still_this_projects_and_said_to_have_lost_it(tmp_path):
+    """Seat trees are siblings of the main checkout (`launch.seat_for`); a removed one is in no `git worktree
+    list`, and the seat is still found by its tree's name (review of a056ca0, 3)."""
+    from watchkit import posts
+    main = tmp_path / "app"
+    main.mkdir()
+    gone_tree = stopped("main session 1", "f0654558", tmp_path / "app-main-1" / "src", started=1)
+    places = gone.Places(roots=(main,), main=main, posts=posts(tmp_path))
+    assert gone.in_project(gone_tree, places) and not gone.in_project(gone_tree, [main])
+    assert not gone.in_project(stopped("main session 1", "x", tmp_path / "app-review-1"), places)   # not its post's
+    assert not gone.in_project(stopped("main session 1", "x", tmp_path / "app-main-12"), places)
+    recorded = gone.Places(roots=(main,), trees={"main session 1": [str(tmp_path / "elsewhere")]})
+    assert gone.in_project(stopped("main session 1", "x", tmp_path / "elsewhere"), recorded)
+    said = gone.Explainer(places, now=NOW, sessions=[gone_tree], log=SETTLED)("main session 1")
+    assert said.startswith("retired by the Claude Code daemon after 8 h idle at 07:09 UTC; its tree is gone, so it "
+                           "cannot be revived")
+    assert "flotilla revive" not in said
+
+
 def test_the_explainer_asks_once_and_only_when_asked(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(gone, "stopped_sessions", lambda **kw: calls.append(1) or [])
@@ -198,6 +217,21 @@ def test_deviations_say_why_a_mover_or_a_waited_on_session_is_gone():
                                            "ask someone else, or clear the wait")
     plain = views.deviations(rows(row(owner="main session 1")), PR, live={"main session 2"})
     assert plain[0]["why"] == "the move is main session 1's, and that session is not alive"   # as before
+
+
+def test_the_watch_does_not_ask_why_for_empty_seats_it_folds_into_names(tmp_path):
+    """An empty post seat is one name in the watch's line; asking why would cost `claude agents --all` for a text
+    nobody sees (review of a056ca0, 8). `status` still says it."""
+    from flotilla.ledger import views
+    from flotilla.watch import fleet
+    from watchkit import PR, row, rows, sess
+    asked = []
+    post_row = rows(row(branch="post/main", owner="main session 1", state="reserved"))
+    fleet.fleet(post_row, PR, [sess("review session 1")], post_of=lambda name: "main",
+                gone_why=lambda name: asked.append(name) or "retired by X")
+    assert asked == []
+    found = views.deviations(post_row, PR, live={"review session 1"}, gone_why=lambda name: "retired by X")
+    assert found[0]["why"].endswith("that session is not alive: retired by X")
 
 
 def test_the_watch_items_carry_the_reason_and_the_hook_context_asks_none(tmp_path):

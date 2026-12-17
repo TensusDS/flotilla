@@ -8,9 +8,12 @@ each time it retires a background session:
     [...] [bg] bg retire <id>: idle-prompt, idle 8h, worker 2.1.322 (daemon 2.1.323)
 
 `claude agents --json --all` keeps stopped sessions with their short `id`, `name`, `cwd` and `startedAt` (measured
-on 2.1.350). A seat's last session in this project, matched by name, gives the short id its last `bg retire` line
-is written under. Only the log's tail is read, and nothing of Claude Code's is written. This is a hint: a log that
-is missing, unreadable or silent about the seat changes nothing in what flotilla says.
+on 2.1.350). A seat's last session in this project, matched by name, gives the short id its last `bg retire` line is
+written under. A session is this project's when it worked in a root of the repository (`git worktree list`) or in
+the seat's own tree - the tree its post row records, or the one `launch.seat_for` names beside the main checkout
+(`<main>-<post>-<n>`) - so a seat whose tree was removed since is still found, and said to have lost its tree. Only
+the log's tail is read, and nothing of Claude Code's is written. This is a hint: a log that is missing, unreadable
+or silent about the seat changes nothing in what flotilla says.
 """
 
 from __future__ import annotations
@@ -111,11 +114,18 @@ def when(at: dt.datetime | None, now: dt.datetime) -> str:
     return f" at {at:%Y-%m-%d %H:%M} UTC"
 
 
-def reason(name: str, retired: Retired, now: dt.datetime) -> str:
+#: The way on for a seat whose tree is gone: nothing is left for its session to resume in.
+NO_TREE = ("its tree is gone, so it cannot be revived: raise a new seat (`flotilla spawn --fill`) and hand its work "
+           "over (`flotilla work adopt`)")
+
+
+def reason(name: str, retired: Retired, now: dt.datetime, tree_gone: bool = False) -> str:
     """What the daemon did to the seat, said plainly, and the way back."""
     idle = f" after {duration(retired.idle)} idle" if retired.idle else ""
     what = ("stopped by the Claude Code daemon for low memory" if retired.low_memory
             else "retired by the Claude Code daemon")
+    if tree_gone:
+        return f"{what}{idle}{when(retired.at, now)}; {NO_TREE}"
     return (f"{what}{idle}{when(retired.at, now)}; `flotilla revive {shlex.quote(name)}` brings it back with its "
             "context")
 
@@ -137,24 +147,58 @@ def stopped_sessions(run=subprocess.run, claude: str = "claude", timeout: float 
     return parse_census(done.stdout)
 
 
-def in_project(session: Session, roots: list[Path]) -> bool:
-    """Whether the session worked in this repository: its directory is a root of it or inside one. A tree removed
-    since still counts by its path."""
-    if not session.cwd or not Path(session.cwd).is_absolute():
-        return False
-    here = Path(os.path.normpath(session.cwd))
-    for root in roots:
-        top = Path(os.path.normpath(str(root)))
-        if here == top or top in here.parents:
-            return True
-    return False
+def _under(path: str, top) -> bool:
+    here, top = Path(os.path.normpath(path)), Path(os.path.normpath(str(top)))
+    return here == top or top in here.parents
 
 
-def last_session(sessions: list[Session], name: str, roots: list[Path]) -> Session | None:
+@dataclass(frozen=True)
+class Places:
+    """Where this project's sessions work: the repository's roots, and each seat's own tree - recorded on its rows,
+    or named by `launch.seat_for` beside the main checkout - which counts by its path after it is removed."""
+    roots: tuple = ()
+    main: Path | None = None
+    posts: dict | None = None
+    trees: dict | None = None   # session name -> the trees its rows record
+
+    def seat_trees(self, name: str) -> list[Path]:
+        found = [Path(tree) for tree in (self.trees or {}).get(name, ())]
+        if self.main is not None and self.posts:
+            from flotilla.fleet import launch
+            from flotilla.posts import PostError, post_for_session
+            try:
+                post = post_for_session(self.posts, name)
+                if post is not None:
+                    found.append(launch.seat_for(Path(self.main), post, name).tree)
+            except (PostError, launch.LaunchError):
+                pass
+        return found
+
+    def holds(self, session: Session) -> bool:
+        if not session.cwd or not Path(session.cwd).is_absolute():
+            return False
+        return any(_under(session.cwd, top) for top in (*self.roots, *self.seat_trees(session.name)))
+
+
+def _places(places) -> Places:
+    return places if isinstance(places, Places) else Places(roots=tuple(places))
+
+
+def in_project(session: Session, places) -> bool:
+    """Whether the session worked in this repository (`Places`; a plain list is its roots)."""
+    return _places(places).holds(session)
+
+
+def last_session(sessions: list[Session], name: str, places) -> Session | None:
     """The seat's latest session in this project, by `startedAt`; None when it has none."""
-    mine = [session for session in sessions if session.name == name and session.short_id and in_project(session,
-                                                                                                         roots)]
+    places = _places(places)
+    mine = [session for session in sessions if session.name == name and session.short_id and places.holds(session)]
     return max(mine, key=lambda session: session.started_at_ms or 0) if mine else None
+
+
+def tree_gone(session: Session) -> bool:
+    """The directory the session worked in is no longer there."""
+    return not Path(session.cwd).is_dir()
 
 
 class Explainer:
@@ -163,7 +207,7 @@ class Explainer:
 
     def __init__(self, roots, *, now: dt.datetime | None = None, sessions=None, log: str | None = None,
                  env=os.environ):
-        self.roots = roots   # the repository's roots, or a callable that gives them when first needed
+        self.roots = roots   # Places, the repository's roots, or a callable that gives either when first needed
         self.now = now or dt.datetime.now(dt.timezone.utc)
         self._sessions = sessions
         self._log = log
@@ -193,20 +237,34 @@ class Explainer:
             started = session.started_at_ms if session is not None else None
             if retired is not None and not (retired.at is not None and started
                                             and retired.at.timestamp() * 1000 < started):
-                said = reason(name, retired, self.now)   # a line from before this session started is an older one's
+                # a line from before this session started is an older one's
+                said = reason(name, retired, self.now, tree_gone=tree_gone(session))
         except Exception:  # noqa: BLE001 - a hint; the view says what it said before
             said = ""
         self._said[name] = said
         return said
 
 
+def places_of(ledger) -> Places:
+    """Where this ledger's project works; asks git for its worktrees and its main checkout."""
+    from flotilla.fleet import launch
+    from flotilla.ledger import project
+    try:
+        roots = project.roots(ledger.root, run=ledger.run)
+    except Exception:  # noqa: BLE001 - the main checkout alone, rather than nothing
+        roots = [Path(ledger.root).resolve()]
+    try:
+        main = launch.main_checkout(ledger.root, run=ledger.run)
+    except Exception:  # noqa: BLE001 - seat trees are then known by their rows alone
+        main = None
+    trees: dict = {}
+    for row in ledger.rows().values():
+        if row.owner and row.tree:
+            trees.setdefault(row.owner, []).append(row.tree)
+    return Places(roots=tuple(roots), main=main, posts=ledger.posts, trees=trees)
+
+
 def explainer(ledger, now: dt.datetime | None = None) -> Explainer:
-    """An Explainer over this ledger's repository; its roots are asked of git once, when a seat is first asked
+    """An Explainer over this ledger's repository; where it works is asked of git once, when a seat is first asked
     about."""
-    def roots() -> list[Path]:
-        from flotilla.ledger import project
-        try:
-            return project.roots(ledger.root, run=ledger.run)
-        except Exception:  # noqa: BLE001 - the main checkout alone, rather than no hint at all
-            return [Path(ledger.root).resolve()]
-    return Explainer(roots, now=now)
+    return Explainer(lambda: places_of(ledger), now=now)

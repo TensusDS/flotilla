@@ -3,10 +3,15 @@ design, part 3).
 
 `claude respawn <short id>` resumes a stopped background session under the same short id, name and `sessionId`,
 with its context (measured on 2.1.351). The seat's last session in this project is found as `flotilla.fleet.gone`
-finds it. Refused, saying why, when the name belongs to no post of this fleet, when a session of that name runs
-(or is held at start on a question), or when no stopped session of that name belongs to this project. After the
-respawn the census is asked, for a bounded time, until it lists the seat alive; what it saw instead is said. The
-revived seat starts with no scheduled task, so its first stop asks for the keep-alive again.
+finds it, and judged by its own ids, never by its name alone: the census is machine-wide, and another project's
+seat may carry the same name. Refused, saying why, when the name belongs to no post of this fleet, when its post
+was released (retired on purpose: `flotilla retire`, `fleet down`), when that session runs (or is held at start on a
+question), when a live session of that name already works in this project, when no stopped session of that name
+belongs to this project, or when the seat's tree is gone. After the respawn the census is asked, for a bounded
+time, until it lists that same session alive; what it saw instead is said.
+
+A respawned session runs no turn until it is sent a message, so it has no Stop and no keep-alive yet: the report
+tells the orchestrator to send it a letter saying what to resume, and that turn's stop asks for the keep-alive.
 """
 
 from __future__ import annotations
@@ -27,18 +32,26 @@ RESPAWN = subprocess.run
 SLEEP = time.sleep
 #: Posts whose seats may revive another: the orchestrator's move (the person's too, from a session holding no post).
 MAY_REVIVE = ("orchestrator",)
+NEW_SEAT = "raise a new seat (`flotilla spawn --fill`) and hand its work over (`flotilla work adopt`)"
 
 
 class ReviveRefused(MoveRefused):
     """A seat cannot be revived as asked; the message says why."""
 
 
-def revive(ledger, name: str, *, census, stopped, roots, caller_post: str | None = None, look=None,
+def _same(item, found) -> bool:
+    """The census entry is the found session itself: the same sessionId, or the same short id."""
+    return bool((found.session_id and item.session_id == found.session_id)
+                or (found.short_id and item.short_id == found.short_id))
+
+
+def revive(ledger, name: str, *, census, stopped, places, caller_post: str | None = None, look=None,
            run=None, claude: str = "claude", wait: float = WAIT, poll: float = POLL, sleep=None,
            clock=time.monotonic) -> tuple[bool, list[str]]:
     """(whether the census shows the seat alive again, the lines to print). `census` lists the live sessions, held
     ones included; `look` is the census asked while waiting (`census` when None); `stopped` lists every session
-    Claude Code lists, stopped ones too; `roots` gives this repository's roots."""
+    Claude Code lists, stopped ones too; `places` says where this project works (`gone.Places`, or a callable that
+    gives it)."""
     from flotilla.fleet import gone
     run, sleep = run or RESPAWN, sleep or SLEEP
     if caller_post and caller_post not in MAY_REVIVE:
@@ -50,26 +63,35 @@ def revive(ledger, name: str, *, census, stopped, roots, caller_post: str | None
         raise ReviveRefused(str(err)) from err
     if post is None:
         raise ReviveRefused(f"`{name}` names no post in this fleet; `flotilla fleet` lists its seats")
-    try:
-        listed = [item for item in census() if item.name == name]
-    except CensusUnavailable as err:
-        raise ReviveRefused(f"cannot tell whether `{name}` runs: the census could not be asked ({err})") from err
-    held = [item for item in listed if getattr(item, "held_on", None) is not None]
-    if held:
-        raise ReviveRefused(f"`{name}` is not stopped: Claude Code holds it at start on a question; `flotilla fleet` "
-                            "names it")
-    if listed:
-        ids = ", ".join(item.short_id or "(no id)" for item in listed)
-        raise ReviveRefused(f"`{name}` is running ({ids}); there is nothing to revive")
+    if not any(row.is_open and row.state == "reserved" and row.owner == name for row in ledger.rows().values()):
+        raise ReviveRefused(f"`{name}` holds no post seat: it was retired on purpose (`flotilla retire` or `flotilla "
+                            f"fleet down`) and its post released; {NEW_SEAT}")
     try:
         every = stopped()
     except CensusUnavailable as err:
         raise ReviveRefused(f"cannot find `{name}`'s stopped session: {err}") from err
-    found = gone.last_session(every, name, roots() if callable(roots) else roots)
+    places = places() if callable(places) else places
+    found = gone.last_session(every, name, places)
     if found is None:
         raise ReviveRefused(f"no stopped session named `{name}` belongs to this project, so there is no context to "
-                            "bring back; raise a new seat (`flotilla spawn --fill`) and hand its work over "
-                            "(`flotilla work adopt`)")
+                            f"bring back; {NEW_SEAT}")
+    try:
+        listed = census()
+    except CensusUnavailable as err:
+        raise ReviveRefused(f"cannot tell whether `{name}` runs: the census could not be asked ({err})") from err
+    itself = [item for item in listed if _same(item, found)]
+    here = [item for item in listed if item.name == name and gone.in_project(item, places)]
+    if any(getattr(item, "held_on", None) is not None for item in itself + here):
+        raise ReviveRefused(f"`{name}` is not stopped: Claude Code holds it at start on a question; `flotilla fleet` "
+                            "names it")
+    if itself:
+        raise ReviveRefused(f"`{name}` is running ({found.short_id}); there is nothing to revive")
+    if here:
+        ids = ", ".join(item.short_id or "(no id)" for item in here)
+        raise ReviveRefused(f"a live session named `{name}` already works in this project ({ids}); there is nothing "
+                            "to revive")
+    if gone.tree_gone(found):
+        raise ReviveRefused(f"`{name}`'s tree {found.cwd} is gone, so its session has nowhere to resume; {NEW_SEAT}")
     short = found.short_id
     try:
         done = run([claude, "respawn", short], capture_output=True, text=True, timeout=RESPAWN_TIMEOUT, check=False)
@@ -86,15 +108,14 @@ def revive(ledger, name: str, *, census, stopped, roots, caller_post: str | None
     deadline, seen = clock() + wait, ""
     while True:
         try:
-            alive = [item for item in (look or census)() if item.name == name]
-            seen = (f"it lists {len(alive)} session(s) named `{name}`" if alive
-                    else f"it lists no session named `{name}`")
+            alive = [item for item in (look or census)() if _same(item, found)]
+            seen = "it lists that session alive" if alive else f"it does not list session {short}"
         except CensusUnavailable as err:
             alive, seen = [], f"the census could not be asked ({err})"
         if alive:
-            ids = ", ".join(item.short_id or "(no id)" for item in alive)
-            return True, [f"revived {name} ({ids}) with its context: `claude respawn {short}`; its first stop asks "
-                          "for the keep-alive again"]
+            return True, [f"revived {name} ({short}) with its context (`claude respawn {short}`). It runs no turn "
+                          f"until it gets a message: send it a letter saying what to resume - that turn's stop also "
+                          f"sets its keep-alive."]
         if clock() >= deadline:
             break
         sleep(poll)

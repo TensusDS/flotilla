@@ -261,7 +261,7 @@ not asked about again.
 | the onboarding branch's push or `gh pr create` is refused before publishing | until origin's trunk carries a profile, the guards judge by the tree's own profile | `flotilla onboard publish` runs the receipt; for a pull request, `flotilla receipt run --purpose push` in that tree first. Where you authorize merges, merge the onboarding's pull request yourself: no session can, since your approval cannot be asked until the profile is on trunk |
 | a pull request opened before onboarding cannot be merged: not approved | it has no ledger row, and you authorize merges; `offledger` covers landed work only | merge it yourself with `!`, or a builder claims the branch (`flotilla work claim <branch>`) and it goes through the ledger |
 | a retired session is alive again | a message to a stopped background session resumes it | `claude stop <id>`; address letters to the live holder of a post |
-| `flotilla fleet` says a seat is `not running: retired by the Claude Code daemon ...` | the daemon retired it after it stood idle with nothing scheduled, or for low memory | `flotilla revive "<name>"` brings it back with its context; send it again any letter it missed |
+| `flotilla fleet` says a seat is `not running: retired by the Claude Code daemon ...` | the daemon retired it after it stood idle with nothing scheduled, or for low memory | `flotilla revive "<name>"` brings it back with its context; it runs no turn until you (or the orchestrator) send it a letter saying what to resume |
 | the hooks say nothing | `python3` on PATH is older than 3.11, or the project is not onboarded | `/flotilla:doctor` |
 | `could not tell who calls` / census errors | `claude agents --json` did not answer | wait and retry; `/flotilla:doctor` checks the census |
 

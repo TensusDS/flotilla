@@ -470,10 +470,13 @@ seat's last session in `claude agents --json --all` and reads the end of Claude 
 
 **A retired seat comes back with its context.** `flotilla revive "<seat>"` - the orchestrator's move, and yours -
 finds the seat's last stopped session in this project and runs `claude respawn` on it: the same session, name and
-context, so a letter it missed can be sent again and it goes on where it stood. It waits up to a minute for the
-census to list the seat alive, and says so or says what it saw. It refuses a seat that is running, a name no post
-of the fleet matches, and a seat with no stopped session in this project - raise a new one then (`flotilla spawn
---fill`) and hand its work over (`flotilla work adopt`). The orchestrator revives a gone seat before it does either.
+context. It waits up to a minute for the census to list that same session alive, and says so or says what it saw.
+A revived seat runs no turn until it gets a message, so the orchestrator sends it a letter saying what to resume;
+that turn also sets its keep-alive. It refuses a seat that is running, a name no post of the fleet matches, a seat
+retired on purpose (`flotilla retire`, `fleet down`: its post was released), and a seat with no stopped session in
+this project or whose tree is gone - raise a new one then (`flotilla spawn --fill`) and hand its work over
+(`flotilla work adopt`). A seat of another project with the same name does not count. The orchestrator revives a
+gone seat before it does either.
 
 **A model lent to one task.** Ask the orchestrator for a session on another model - a stronger one for a hard
 problem - and it raises one new seat on it: `flotilla spawn <post> --model <name> --for <task> --task "<brief>"`,

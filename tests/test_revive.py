@@ -21,9 +21,9 @@ def stopped(name, short_id, cwd, started=1):
                    status=None, state=None, cwd=str(cwd), started_at_ms=started)
 
 
-def alive(name, short_id):
+def alive(name, short_id, cwd="/"):
     return Session(name=name, session_id=f"sid-{short_id}", kind="background", pid=4242, short_id=short_id,
-                   status=None, state="blocked", cwd="/", started_at_ms=1)
+                   status=None, state="blocked", cwd=str(cwd), started_at_ms=1)
 
 
 class World:
@@ -31,6 +31,7 @@ class World:
 
     def __init__(self, tmp_path, *, live=(), every=None, comes_back=True, respawn_code=0, respawn_raises=None):
         self.root = tmp_path / "app"
+        self.root.mkdir(parents=True, exist_ok=True)
         self.live = list(live)
         self.every = every if every is not None else [stopped("main session 1", "f0654558", self.root)]
         self.comes_back = comes_back
@@ -58,15 +59,18 @@ class World:
         return subprocess.CompletedProcess(cmd, 0, "respawned", "")
 
 
-def ledger_of(tmp_path):
-    from watchkit import posts
-    return SimpleNamespace(posts=posts(tmp_path), root=tmp_path / "app")
+def ledger_of(tmp_path, seats=("main session 1",)):
+    """A ledger whose post rows hold `seats`: a seat retired on purpose has its post released and no row here."""
+    from watchkit import posts, row
+    found = {f"r{index}": row(id=f"r{index}", branch=f"post/{index}", owner=name, state="reserved")
+             for index, name in enumerate(seats)}
+    return SimpleNamespace(posts=posts(tmp_path), root=tmp_path / "app", rows=lambda: found)
 
 
-def call(tmp_path, world, name="main session 1", **kw):
+def call(tmp_path, world, name="main session 1", ledger=None, places=None, **kw):
     clock = iter(range(0, 10_000, 2))
-    return reviving.revive(ledger_of(tmp_path), name, census=world.census, stopped=world.stopped,
-                           roots=[world.root], run=world.run, sleep=world.slept.append,
+    return reviving.revive(ledger or ledger_of(tmp_path), name, census=world.census, stopped=world.stopped,
+                           places=places or [world.root], run=world.run, sleep=world.slept.append,
                            clock=lambda: next(clock), **kw)
 
 
@@ -74,17 +78,19 @@ def test_a_retired_seat_is_respawned_and_seen_alive_again(tmp_path):
     world = World(tmp_path)
     ok, lines = call(tmp_path, world)
     assert ok and world.ran == [["claude", "respawn", "f0654558"]]
-    assert lines == ["revived main session 1 (f0654558) with its context: `claude respawn f0654558`; its first stop "
-                     "asks for the keep-alive again"]
+    assert lines == ["revived main session 1 (f0654558) with its context (`claude respawn f0654558`). It runs no "
+                     "turn until it gets a message: send it a letter saying what to resume - that turn's stop also "
+                     "sets its keep-alive."]
 
 
 def test_the_seats_latest_session_in_this_project_is_the_one_respawned(tmp_path):
     root = tmp_path / "app"
+    (root.parent / "app-main-1").mkdir(parents=True)
     world = World(tmp_path, every=[stopped("main session 1", "aaaa0001", root, started=1),
                                    stopped("main session 1", "aaaa0002", root.parent / "app-main-1", started=5),
                                    stopped("main session 1", "aaaa0003", tmp_path / "other", started=9)])
     ok, _ = reviving.revive(ledger_of(tmp_path), "main session 1", census=world.census, stopped=world.stopped,
-                            roots=[root, root.parent / "app-main-1"], run=world.run, sleep=lambda seconds: None)
+                            places=[root, root.parent / "app-main-1"], run=world.run, sleep=lambda seconds: None)
     assert ok and world.ran == [["claude", "respawn", "aaaa0002"]]
 
 
@@ -93,7 +99,7 @@ def test_a_seat_that_does_not_come_back_is_said_with_what_the_census_saw(tmp_pat
     ok, lines = call(tmp_path, world, wait=10, poll=2)
     assert not ok and world.ran == [["claude", "respawn", "f0654558"]]
     assert lines[0].startswith("ran `claude respawn f0654558` for main session 1, but after 10 s the census does not "
-                               "show it alive: it lists no session named `main session 1`")
+                               "show it alive: it does not list session f0654558")
     assert world.slept and all(seconds == 2 for seconds in world.slept)
 
 
@@ -136,8 +142,49 @@ def test_a_census_that_cannot_be_asked_refuses(tmp_path):
         raise CensusUnavailable("down")
     with pytest.raises(reviving.ReviveRefused, match="cannot tell whether `main session 1` runs"):
         reviving.revive(ledger_of(tmp_path), "main session 1", census=down, stopped=world.stopped,
-                        roots=[world.root], run=world.run)
+                        places=[world.root], run=world.run)
     assert world.ran == []
+
+
+def test_another_projects_live_seat_of_the_same_name_is_neither_a_refusal_nor_the_revived_one(tmp_path):
+    """The census is machine-wide: a seat of another repository may carry the same name (review of a056ca0, 2)."""
+    other = alive("main session 1", "0ther001", tmp_path / "other")
+    world = World(tmp_path, live=[other])
+    assert call(tmp_path, world)[0] and world.ran == [["claude", "respawn", "f0654558"]]
+    world = World(tmp_path, live=[other], comes_back=False)
+    ok, lines = call(tmp_path, world, wait=4, poll=2)
+    assert not ok and "it does not list session f0654558" in lines[0]
+
+
+def test_a_live_session_of_the_same_name_in_this_project_is_refused(tmp_path):
+    world = World(tmp_path, live=[alive("main session 1", "abc00002", tmp_path / "app")])
+    with pytest.raises(reviving.ReviveRefused, match="already works in this project \\(abc00002\\)"):
+        call(tmp_path, world)
+    assert world.ran == []
+
+
+def test_a_seat_retired_on_purpose_is_not_revived(tmp_path):
+    world = World(tmp_path)
+    with pytest.raises(reviving.ReviveRefused, match="holds no post seat: it was retired on purpose") as refused:
+        call(tmp_path, world, ledger=ledger_of(tmp_path, seats=()))
+    assert "flotilla spawn --fill" in str(refused.value) and "flotilla work adopt" in str(refused.value)
+    assert world.ran == []
+
+
+def test_a_seat_whose_tree_is_gone_is_found_and_not_respawned(tmp_path):
+    """Seat trees sit beside the main checkout (`launch.seat_for`): once removed, the seat is still this project's
+    by its tree's name, and revive says the tree is gone rather than that no session belongs here (review, 3)."""
+    from flotilla.fleet import gone
+    from watchkit import posts
+    main = tmp_path / "app"
+    tree = tmp_path / "app-main-1"   # removed: never made here
+    world = World(tmp_path, every=[stopped("main session 1", "f0654558", tree)])
+    places = gone.Places(roots=(main,), main=main, posts=posts(tmp_path))
+    with pytest.raises(reviving.ReviveRefused, match="tree .* is gone") as refused:
+        call(tmp_path, world, places=places)
+    assert "flotilla spawn --fill" in str(refused.value) and world.ran == []
+    with pytest.raises(reviving.ReviveRefused, match="no stopped session named"):
+        call(tmp_path, World(tmp_path, every=[stopped("main session 1", "f0654558", tree)]), places=[main])
 
 
 def test_a_working_seat_may_not_revive_another(tmp_path):
@@ -154,8 +201,13 @@ def test_the_cli_runs_it(tmp_path, monkeypatch):
     from flotilla import cli
     from flotilla.fleet import commands, gone
     from flotilla.ledger import project
+    from flotilla.ledger import core
+    from flotilla.ledger.commands import open_ledger
+    from ledgerkit import actor
     from test_fleet_cli import onboarded
     root = onboarded(tmp_path, monkeypatch)
+    ledger = open_ledger(root)
+    core.reserve(ledger, actor(ledger, "main session 1"), "fleet/main-1", tree=str(root))
     monkeypatch.delenv("FLOTILLA_NO_CENSUS")
     world = World(tmp_path)
     world.root = root
@@ -182,5 +234,5 @@ def test_the_orchestrator_and_the_arrangement_name_revive_before_adopt():
     body = orchestrator.body
     assert body.index('flotilla revive "<name>"') < body.index("the adopt move hands it")
     skill = (ROOT / "skills" / "flotilla" / "SKILL.md").read_text(encoding="utf-8")
-    assert skill.index('flotilla revive "<name>"') < skill.index("flotilla work adopt`.")
+    assert skill.index('flotilla revive "<name>"') < skill.index("flotilla work adopt`, then send it a letter")
     assert fleet.SEATS_HINT.index("flotilla revive") < fleet.SEATS_HINT.index("flotilla spawn --fill")
