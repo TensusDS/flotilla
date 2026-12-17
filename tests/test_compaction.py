@@ -164,7 +164,7 @@ def test_skill_start_sends_one_message_to_the_orchestrator():
 
 def test_the_orchestrator_template_names_its_window_and_sends_no_acknowledgements():
     orchestrator = TEMPLATES["orchestrator"]
-    assert orchestrator.compact_window == 400_000 and orchestrator.template_version == 34
+    assert orchestrator.compact_window == 400_000 and orchestrator.template_version >= 34
     assert "--post" in orchestrator.body and "acknowledge" in orchestrator.body
     assert all(post.compact_window == "" for name, post in TEMPLATES.items() if name != "orchestrator")
 

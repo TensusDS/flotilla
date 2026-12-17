@@ -148,6 +148,10 @@ def no_stopped_session_is_asked(monkeypatch):
     points into the test's own directory."""
     monkeypatch.setattr("flotilla.fleet.gone.stopped_sessions", lambda **kw: [])
 
+    def no_respawn(*args, **kwargs):
+        raise AssertionError("a test reached the real `claude respawn`")
+    monkeypatch.setattr("flotilla.fleet.revive.RESPAWN", no_respawn)
+
 
 @pytest.fixture(autouse=True)
 def the_caller_is_a_person_in_a_terminal(monkeypatch):

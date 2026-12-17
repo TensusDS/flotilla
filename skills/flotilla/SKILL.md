@@ -114,7 +114,9 @@ A line headed "flotilla - your move" names a move that is yours. Make it, or rec
 `flotilla work wait <branch> --on "<whom>" --why "<why>"`. A wait is a move too: it puts the ball, visibly, with
 someone else. The Stop guard blocks a background session that tries to stop while it holds a move with nothing in
 flight and no wait recorded; answer it the same way, never by stopping again. If you are the orchestrator, a line
-headed "flotilla - the fleet" names dropped balls: message the session it names.
+headed "flotilla - the fleet" names dropped balls: message the session it names. A seat `flotilla fleet` shows
+`not running`, retired by Claude Code's daemon, is brought back with its context by `flotilla revive "<name>"`:
+do that before raising a new seat and `flotilla work adopt`.
 
 A Stop block headed "flotilla keep-alive:" names one call: `CronCreate(...)` while you have open work and nothing
 scheduled, so Claude Code does not retire your session and lose its context, or `CronDelete(id=...)` once your work

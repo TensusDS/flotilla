@@ -640,6 +640,24 @@ def _retire(ledger, args) -> int:
     return 0
 
 
+def _revive(ledger, args) -> int:
+    """Bring back a seat Claude Code's daemon retired, with its context (seat keep-alive design, part 3)."""
+    from flotilla.fleet import gone
+    from flotilla.fleet import revive as reviving
+    from flotilla.ledger import project
+    try:
+        me = calling_session(census())
+    except CensusUnavailable:
+        me = None
+    caller_post = retire._post_name(ledger, me.name) if me is not None and me.name else None
+    ok, lines = reviving.revive(ledger, args.name, census=census_for(ledger), look=census,
+                                stopped=lambda: gone.stopped_sessions(),
+                                roots=lambda: project.roots(ledger.root, run=ledger.run), caller_post=caller_post)
+    for line in lines:
+        print(line)
+    return 0 if ok else 1
+
+
 def _helper(ledger, args) -> int:
     from flotilla.fleet import helpers
     from flotilla.ledger.actor import resolve_actor
@@ -664,7 +682,8 @@ def _helper(ledger, args) -> int:
 def run_fleet_command(args) -> int:
     try:
         ledger = open_ledger(Path(args.root))
-        return {"spawn": _spawn, "fleet": _fleet, "retire": _retire, "helper": _helper}[args.command](ledger, args)
+        return {"spawn": _spawn, "fleet": _fleet, "retire": _retire, "revive": _revive,
+                "helper": _helper}[args.command](ledger, args)
     except (MoveRefused, PostError, CensusUnavailable, launch.LaunchError, config.ConfigError,
             repo.NotARepository, StorageCorrupt) as err:
         print(f"refused: {err}")

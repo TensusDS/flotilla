@@ -3,6 +3,24 @@
 Every release is a tagged commit on GitHub. flotilla is pre-1.0: a minor version may change an interface. Why
 each change was made is in [docs/specs/2026-09-22-decisions-log.md](docs/specs/2026-09-22-decisions-log.md).
 
+## Unreleased
+
+Claude Code's daemon retires a background session after it has stood idle for hours; a seat waiting on a letter, a
+reader or you lost its context that way, and `flotilla fleet` said only `not running` (issue #12).
+
+- **A seat with open work is kept alive.** Its Stop hook asks it to hold one scheduled task (`CronCreate`, with a
+  prompt starting `flotilla keep-alive:`), which keeps the daemon away and costs nothing until it fires six days
+  later; once the seat's work is done, it is asked to delete it. The orchestrator is kept while any row is open or
+  a question waits on you. Set it under `[watch]` in the profile: `keep_alive = "work"` (default) or `"off"`, and
+  `keep_alive_hours = N` for at most N hours after the seat's last real turn. The Stop guard does not count this
+  task as something that will wake a seat.
+- **A gone seat says why.** `flotilla fleet`, `flotilla status` and `flotilla watch --once` add the daemon's reason
+  where they say a seat is not running - `retired by the Claude Code daemon after 8 h idle at 07:09 UTC`, or
+  `stopped ... for low memory` - read from the end of Claude Code's `daemon.log`.
+- **`flotilla revive "<seat>"`** brings a retired seat back with its context (`claude respawn`), and waits for the
+  census to show it alive. The orchestrator template moves to version 35: it revives a gone seat before it raises a
+  new one or adopts its work.
+
 ## 0.34.1 - 2026-12-12
 
 - **Remotes on a non-default port get a new repository key.** Repositories on different ports could share a ledger and approvals. If only the old ledger exists, flotilla warns you and shows both keys. Nothing is copied or moved. See [Remotes with a non-default port](USER_MANUAL.md#remotes-with-a-non-default-port).

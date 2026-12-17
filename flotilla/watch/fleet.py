@@ -27,8 +27,9 @@ LIMITED, ALL_LIMITED = "limited", "all-limited"
 IDLE_SEAT_MINUTES = 60
 PILE_MOVES = 3   # this many moves of one seat nobody waits on, while a peer of its post holds none
 SEATS = "seats"
-SEATS_HINT = ("`flotilla spawn --fill` raises them again (dry run first, and the person's yes); `flotilla fleet` lists "
-              "them, `flotilla fleet down` stands the fleet down")
+SEATS_HINT = ("`flotilla revive \"<name>\"` brings back one Claude Code's daemon retired, with its context; "
+              "`flotilla spawn --fill` raises them again (dry run first, and the person's yes); `flotilla fleet` lists "
+              "them and says why each is gone, `flotilla fleet down` stands the fleet down")
 THE_PERSON = "the person"
 
 

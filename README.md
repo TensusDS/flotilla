@@ -464,6 +464,13 @@ Code daemon after 8 h idle at 07:09 UTC`, or `stopped by the Claude Code daemon 
 seat's last session in `claude agents --json --all` and reads the end of Claude Code's `daemon.log` for its last
 `bg retire` line; it writes nothing there. Without such a line it says what it said before.
 
+**A retired seat comes back with its context.** `flotilla revive "<seat>"` - the orchestrator's move, and yours -
+finds the seat's last stopped session in this project and runs `claude respawn` on it: the same session, name and
+context, so a letter it missed can be sent again and it goes on where it stood. It waits up to a minute for the
+census to list the seat alive, and says so or says what it saw. It refuses a seat that is running, a name no post
+of the fleet matches, and a seat with no stopped session in this project - raise a new one then (`flotilla spawn
+--fill`) and hand its work over (`flotilla work adopt`). The orchestrator revives a gone seat before it does either.
+
 **A model lent to one task.** Ask the orchestrator for a session on another model - a stronger one for a hard
 problem - and it raises one new seat on it: `flotilla spawn <post> --model <name> --for <task> --task "<brief>"`,
 where the task is a row's branch or a short text, and the brief is your words about the problem and what to do. The
