@@ -50,8 +50,9 @@ keep_alive_hours = 0       # 0 (default): no time limit; N: retired about N hour
 
 A TOML boolean reads as `true` = `"work"`, `false` = `"off"`, the way `stop_guard = false` is written beside it.
 Another unknown value of `keep_alive` falls back to `"work"` and the fleet view says so once (the way `whole_number`
-falls back); a `keep_alive_hours` that is not a whole number falls back to 0 the same way, and one above a year
-(`MOST_HOURS`) reads as a year, so the date arithmetic cannot overflow.
+falls back); a `keep_alive_hours` that is not a whole number falls back to 0 the same way, and one above 30 days
+(`MOST_HOURS`, as long as a turn's record is kept: `TURNS_KEPT`) reads as 30 days, so a limit never outlives the
+record it is measured from and the date arithmetic cannot overflow.
 
 ### Which seat is kept alive
 

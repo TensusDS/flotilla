@@ -182,6 +182,14 @@ def test_a_limit_that_allows_no_task_deletes_a_pending_one(tmp_path):
     assert 'CronDelete(id="7c925d92")' in said and "CronCreate" not in said
 
 
+def test_a_limit_within_the_daemons_idle_time_deletes_a_pending_task_with_no_recorded_turn(tmp_path):
+    """Such a limit allows no task whatever the last turn was, so a missing record changes nothing (fourth review
+    of a056ca0, 1)."""
+    ctx = seat(tmp_path, profile=with_watch(keep_alive_hours=8))
+    said = stop(tmp_path, ctx, {**IDLE, "session_crons": [pending_at(NOW + dt.timedelta(days=6))]})["reason"]
+    assert 'CronDelete(id="7c925d92")' in said and "CronCreate" not in said
+
+
 def test_a_limit_with_no_recorded_turn_lets_a_pending_task_be(tmp_path):
     """No recorded turn: the hook cannot tell when the limit ends, so it asks nothing, as when it would arm (third
     review of a056ca0, 1)."""
@@ -203,9 +211,23 @@ def test_without_a_limit_a_pending_task_is_let_be(tmp_path):
         is None
 
 
-def test_a_huge_limit_is_read_as_a_year_and_says_so(tmp_path):
+def test_the_longest_limit_is_as_long_as_a_turns_record_is_kept(tmp_path):
+    """A 60-day limit lost its turn record at day 30 and the seat was retired early (fourth review of a056ca0, 2)."""
+    assert keepalive.MOST_HOURS == 720 and dt.timedelta(hours=keepalive.MOST_HOURS) == keepalive.TURNS_KEPT
+    chosen = keepalive.settings(with_watch(keep_alive_hours=24 * 60))
+    assert chosen.hours == 720 and "more than the most, 30 days; 720 is used" in chosen.notes[0]
+    assert keepalive.settings(with_watch(keep_alive_hours=720)) == keepalive.Settings(hours=720)
+    ctx = seat(tmp_path, profile=with_watch(keep_alive_hours=24 * 60))
+    turn_at(tmp_path, ctx.session_id, NOW - dt.timedelta(days=29))
+    keepalive.record_turn(tmp_path / "flotilla-state", "another session", NOW)   # a write drops records past 30 days
+    assert keepalive.last_turn(tmp_path / "flotilla-state", ctx.session_id) is not None
+    said = stop(tmp_path, ctx, IDLE)["reason"]   # 08-29 12:00 + 720 h - 8 h = 09-28 04:00, one minute early
+    assert 'cron="59 3 28 9 *"' in said
+
+
+def test_a_huge_limit_is_read_as_the_most_and_says_so(tmp_path):
     chosen = keepalive.settings(with_watch(keep_alive_hours=10 ** 15))
-    assert chosen.hours == keepalive.MOST_HOURS and "more than a year" in chosen.notes[0]
+    assert chosen.hours == keepalive.MOST_HOURS and "more than the most" in chosen.notes[0]
     ctx = seat(tmp_path, profile=with_watch(keep_alive_hours=10 ** 15))
     turn_at(tmp_path, ctx.session_id, NOW)
     assert 'cron="59 11 3 10 *"' in stop(tmp_path, ctx, IDLE)["reason"]   # capped at the horizon, no overflow

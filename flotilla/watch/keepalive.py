@@ -41,9 +41,6 @@ HORIZON = dt.timedelta(days=6)
 DAEMON_IDLE = dt.timedelta(hours=8)
 WORK, OFF = "work", "off"
 MODES = (WORK, OFF)
-#: The longest limit read as written: a year is past any wait a seat has, and far larger values overflow the date
-#: arithmetic. A larger one reads as this, with a note.
-MOST_HOURS = 24 * 365
 #: A keep-alive task already pending may fire this much later than a limit allows before it is replaced: the hook's
 #: own minute rounding, and a stop a little after the last.
 LATE_SLACK = dt.timedelta(minutes=5)
@@ -56,9 +53,12 @@ PROMPT = (f"{MARKER} this turn is flotilla's keep-alive for this background seat
 #: The last real turns, one record per session, in the machine's fleet state directory.
 TURNS_DIRECTORY = "fleet"
 TURNS_KEY = "turns"
-#: A record of a turn older than this is dropped at the next write: no window reaches back so far.
+#: A record of a turn older than this is dropped at the next write: no limit reaches back so far (MOST_HOURS).
 TURNS_KEPT = dt.timedelta(days=30)
 TURNS_MOST = 500
+#: The longest limit read as written: as long as a turn's record is kept, so a limit never outlives the record it
+#: is measured from (and far larger values overflow the date arithmetic). A larger one reads as this, with a note.
+MOST_HOURS = int(TURNS_KEPT.total_seconds() // 3600)
 
 
 @dataclass(frozen=True)
@@ -83,7 +83,7 @@ def settings(profile: dict) -> Settings:
     if note:
         notes.append(note)
     if hours > MOST_HOURS:
-        notes.append(f"`[watch] keep_alive_hours` = {hours} is more than a year; {MOST_HOURS} is used")
+        notes.append(f"`[watch] keep_alive_hours` = {hours} is more than the most, 30 days; {MOST_HOURS} is used")
         hours = MOST_HOURS
     return Settings(mode=mode, hours=hours, notes=tuple(notes))
 
@@ -178,7 +178,10 @@ def ask(ctx, payload: dict, now: dt.datetime, last_turn=None) -> str:
     if work:
         idle = isinstance(tasks, list) and not tasks
         last = (last_turn() if callable(last_turn) else last_turn) if chosen.hours else None
-        if chosen.hours and last is not None and any(marked(job) for job in crons):   # no turn: cannot tell
+        # with no recorded turn the end of a longer limit cannot be told; a limit within the daemon's idle time
+        # allows no task whatever the last turn was
+        known = last is not None or dt.timedelta(hours=chosen.hours) <= DAEMON_IDLE
+        if chosen.hours and known and any(marked(job) for job in crons):
             moment = fire_at(now, chosen.hours, last)
             late = [str(job.get("id")) for job in crons
                     if marked(job) and job.get("id") and fires_later(job, moment)]
