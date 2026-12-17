@@ -116,6 +116,12 @@ someone else. The Stop guard blocks a background session that tries to stop whil
 flight and no wait recorded; answer it the same way, never by stopping again. If you are the orchestrator, a line
 headed "flotilla - the fleet" names dropped balls: message the session it names.
 
+A Stop block headed "flotilla keep-alive:" names one call: `CronCreate(...)` while you have open work and nothing
+scheduled, so Claude Code does not retire your session and lose its context, or `CronDelete(id=...)` once your work
+is done. Make exactly that call, as written, and end your turn. When a turn starts with a prompt beginning
+"flotilla keep-alive:", it is that task firing: there is nothing to do, so end the turn at once, with no tool call
+and no text.
+
 ## What is not a fault
 
 - **`refs/flotilla/parked/*`** are commits the collector kept when their last tree or branch went. They are no

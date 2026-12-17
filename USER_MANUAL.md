@@ -213,6 +213,13 @@ not asked about again.
    the hook still tells you the session was compacted. If you hold a post, run `flotilla status` to find your
    branches, then `flotilla work show <branch>` for each one.
 
+8. **Seats that wait are kept alive.** Claude Code's daemon retires a background session that stood idle for
+   hours, and its context goes with it. A seat with open work holds one scheduled task that keeps the daemon away
+   (`CronCreate`, prompt starting `flotilla keep-alive:`): the Stop hook names the call, and asks for `CronDelete`
+   once the work is done. Set it in the profile under `[watch]`: `keep_alive = "work"` (the default) or `"off"`,
+   and `keep_alive_hours = N` to keep a seat at most N hours after its last real turn (0, the default, sets no
+   limit). A value that cannot be read falls back to the default, and `flotilla fleet` says so.
+
 ## Troubleshooting
 
 | what you see | why | what to do |

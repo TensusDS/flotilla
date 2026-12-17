@@ -498,6 +498,9 @@ def _fleet(ledger, args) -> int:
     except CensusUnavailable as err:
         sessions = None
         print(f"census: unknown ({err}); liveness is not asserted")
+    from flotilla.watch import keepalive
+    for note in keepalive.settings(ledger.profile).notes:   # once per view, as a floor's fallback is said
+        print(f"note: {note}")
     view = retire.fleet_view(ledger, sessions)
     limited = _limits_now()
     leaders = _leaders(ledger, sessions, {item["name"] for item in view}) if sessions is not None else []

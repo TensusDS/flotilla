@@ -438,6 +438,26 @@ for a session limit, a week for a weekly or a model's limit); a limit the messag
 no reset either it is forgotten after an hour - mostly a burst of rate-limited requests, after which the seat is just
 quiet.
 
+**A seat that waits is kept alive.** Claude Code's daemon retires a background session after it has stood idle
+for hours (eight, in the daemon logs seen so far), and a seat spends most of its life waiting - for a letter, a
+reader, you. A retired seat loses its context, and a letter sent to it goes unread. So while a seat has open work -
+a row it owns, reads or holds the move on, waits included; for the orchestrator, any open row or a question waiting
+on you - it holds one scheduled task of Claude Code's (`CronCreate`, kept in the session's memory), which keeps the
+daemon away and costs nothing until it fires, six days on. flotilla's Stop hook names the exact call for the seat
+to make, and asks it to delete the task (`CronDelete`) once its work is done, so an idle seat with nothing to do may
+still be retired. When the task fires, the seat ends that turn at once and the hook asks for the next one. A seat
+that holds a scheduled task of its own is asked for nothing: any pending task keeps the daemon away. It is set in
+the profile:
+
+```toml
+[watch]
+keep_alive = "work"        # "work" (default): while the seat has open work or waits on you; "off": never
+keep_alive_hours = 0       # 0 (default): no time limit; N: at most N hours after the seat's last real turn
+```
+
+`"off"` asks for nothing and leaves a task already there alone. A value flotilla cannot read falls back to the
+default, and `flotilla fleet` says so.
+
 **A model lent to one task.** Ask the orchestrator for a session on another model - a stronger one for a hard
 problem - and it raises one new seat on it: `flotilla spawn <post> --model <name> --for <task> --task "<brief>"`,
 where the task is a row's branch or a short text, and the brief is your words about the problem and what to do. The
@@ -830,7 +850,8 @@ seen. The pre-push hook covers pushes; nothing covers `gh api` calls that merge 
 Before you start, know plainly:
 
 - **Sessions keep running** after you close the terminal you raised them from; they stop when you retire them or
-  stand the fleet down. A message sent to a retired background session wakes it again.
+  stand the fleet down, or when Claude Code's daemon retires one that stood idle for hours - a seat with open work
+  holds a scheduled task that keeps it from that. A message sent to a retired background session wakes it again.
 - **There is no usage cap in flotilla.** A fleet spends until you stand it down; watch your plan's usage.
 - **`auto` mode means unattended commands run as you**, decided by Claude Code's classifier, in your project and with
   your credentials. Start with `ask` until you have seen what the fleet does.
@@ -841,7 +862,9 @@ So nothing comes as a surprise:
 
 - **Hooks.** At session start and before each prompt it prints a few lines: who the session is and whose move it
   holds. Before each Bash command it runs the guards, which may refuse the command. When a background session tries to
-  stop while it holds a move and records no wait, it is asked once to move or record the wait. A background session
+  stop while it holds a move and records no wait, it is asked once to move or record the wait. A background seat
+  with open work and nothing scheduled is asked, at the same stop, to schedule flotilla's keep-alive task, and to
+  delete it once its work is done ([The posts](#the-posts)). A background session
   other than the orchestrator that tries to ask you a question (`AskUserQuestion`) is refused and told to send it to
   the orchestrator, since nobody is attached to answer it. In `ask` mode a background session's permission request
   goes to the orchestrator; it is refused when nobody answers in nine minutes, at once when no orchestrator is alive,
