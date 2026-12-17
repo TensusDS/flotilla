@@ -149,6 +149,13 @@ def test_a_time_limit_within_the_daemons_idle_time_asks_for_nothing(tmp_path, ho
     assert stop(tmp_path, ctx, IDLE) is None
 
 
+def test_a_time_limit_within_the_daemons_idle_time_asks_for_nothing_whatever_the_clock_says():
+    """Said as its own rule, not only as a time already past: a turn stamped a little ahead of this clock (another
+    process's write) still gets no task under an 8 h limit."""
+    assert keepalive.fire_at(NOW, 8, NOW + dt.timedelta(hours=1)) is None
+    assert keepalive.fire_at(NOW, 10, NOW + dt.timedelta(hours=1)) is not None
+
+
 def test_a_time_limit_with_no_recorded_turn_asks_for_nothing(tmp_path):
     assert stop(tmp_path, seat(tmp_path, profile=with_watch(keep_alive_hours=10)), IDLE) is None
 
