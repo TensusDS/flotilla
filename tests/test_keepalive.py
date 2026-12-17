@@ -156,6 +156,45 @@ def test_a_time_limit_within_the_daemons_idle_time_asks_for_nothing_whatever_the
     assert keepalive.fire_at(NOW, 10, NOW + dt.timedelta(hours=1)) is not None
 
 
+def pending_at(moment):
+    return {**MARKED, "next_fire_at": int(moment.timestamp() * 1000)}
+
+
+def test_a_limit_set_after_a_no_limit_task_replaces_that_task_in_one_block(tmp_path):
+    """The seat armed six days ahead, then the person set a limit: the pending task would keep it past the limit
+    (second review of a056ca0, F)."""
+    ctx = seat(tmp_path, profile=with_watch(keep_alive_hours=10))
+    turn_at(tmp_path, ctx.session_id, NOW - dt.timedelta(minutes=50))
+    six_days = pending_at(NOW + dt.timedelta(days=6))
+    said = stop(tmp_path, ctx, {**IDLE, "session_crons": [six_days]})["reason"]
+    assert 'CronDelete(id="7c925d92")' in said and 'CronCreate(cron="10 13 27 9 *"' in said
+    assert said.index("CronDelete") < said.index("CronCreate")
+    on_time = pending_at(dt.datetime(2026, 9, 27, 13, 10, tzinfo=dt.timezone.utc) + dt.timedelta(minutes=4))
+    assert stop(tmp_path, ctx, {**IDLE, "session_crons": [on_time]}) is None   # within the slack: let be
+    with_own = stop(tmp_path, ctx, {**IDLE, "session_crons": [six_days, OWN]})["reason"]
+    assert 'CronDelete(id="7c925d92")' in with_own and "CronCreate" not in with_own   # its own task keeps it
+
+
+def test_a_limit_that_allows_no_task_deletes_a_pending_one(tmp_path):
+    ctx = seat(tmp_path, profile=with_watch(keep_alive_hours=8))
+    turn_at(tmp_path, ctx.session_id, NOW)
+    said = stop(tmp_path, ctx, {**IDLE, "session_crons": [pending_at(NOW + dt.timedelta(days=6))]})["reason"]
+    assert 'CronDelete(id="7c925d92")' in said and "CronCreate" not in said
+
+
+def test_without_a_limit_a_pending_task_is_let_be(tmp_path):
+    assert stop(tmp_path, seat(tmp_path), {**IDLE, "session_crons": [pending_at(NOW + dt.timedelta(days=6))]}) \
+        is None
+
+
+def test_a_huge_limit_is_read_as_a_year_and_says_so(tmp_path):
+    chosen = keepalive.settings(with_watch(keep_alive_hours=10 ** 15))
+    assert chosen.hours == keepalive.MOST_HOURS and "more than a year" in chosen.notes[0]
+    ctx = seat(tmp_path, profile=with_watch(keep_alive_hours=10 ** 15))
+    turn_at(tmp_path, ctx.session_id, NOW)
+    assert 'cron="59 11 3 10 *"' in stop(tmp_path, ctx, IDLE)["reason"]   # capped at the horizon, no overflow
+
+
 def test_a_time_limit_with_no_recorded_turn_asks_for_nothing(tmp_path):
     assert stop(tmp_path, seat(tmp_path, profile=with_watch(keep_alive_hours=10)), IDLE) is None
 

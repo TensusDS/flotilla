@@ -50,7 +50,8 @@ keep_alive_hours = 0       # 0 (default): no time limit; N: retired about N hour
 
 A TOML boolean reads as `true` = `"work"`, `false` = `"off"`, the way `stop_guard = false` is written beside it.
 Another unknown value of `keep_alive` falls back to `"work"` and the fleet view says so once (the way `whole_number`
-falls back); a `keep_alive_hours` that is not a whole number falls back to 0 the same way.
+falls back); a `keep_alive_hours` that is not a whole number falls back to 0 the same way, and one above a year
+(`MOST_HOURS`) reads as a year, so the date arithmetic cannot overflow.
 
 ### Which seat is kept alive
 
@@ -93,6 +94,10 @@ the daemon's idle clock starts again after it (review of a056ca0).
   daemon's own clock then retires the seat about N hours after its last real turn. If that time has passed, the
   window is over: no task is asked for. With N of `DAEMON_IDLE` or less no task is ever asked for: the daemon's own
   clock already retires the seat by then, so such a limit has no effect beyond the daemon's own.
+- **A limit set after a task was armed:** with a limit, a keep-alive task already pending that fires more than a few
+  minutes (`LATE_SLACK`) after the limit's fire time - one armed six days ahead before the limit was set - is
+  replaced in the same single block: `CronDelete` it, then `CronCreate` the right one (none when no task is allowed,
+  or when the seat's own task remains and keeps the daemon away).
 
 **The last real turn** is the start of the last turn that was not started by the keep-alive task's own firing:
 a letter, the person's message, a task's end. The UserPromptSubmit hook records it per session in the fleet's

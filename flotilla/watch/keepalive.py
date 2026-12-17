@@ -41,6 +41,12 @@ HORIZON = dt.timedelta(days=6)
 DAEMON_IDLE = dt.timedelta(hours=8)
 WORK, OFF = "work", "off"
 MODES = (WORK, OFF)
+#: The longest limit read as written: a year is past any wait a seat has, and far larger values overflow the date
+#: arithmetic. A larger one reads as this, with a note.
+MOST_HOURS = 24 * 365
+#: A keep-alive task already pending may fire this much later than a limit allows before it is replaced: the hook's
+#: own minute rounding, and a stop a little after the last.
+LATE_SLACK = dt.timedelta(minutes=5)
 #: Minutes a fire time never falls on: most scheduled jobs on a machine start there.
 CROWDED_MINUTES = (0, 30)
 #: What the task's firing says to the seat: a turn that does nothing and ends at once.
@@ -76,6 +82,9 @@ def settings(profile: dict) -> Settings:
     hours, note = whole_number(watch.get("keep_alive_hours", 0), 0, "[watch] keep_alive_hours", unit="hours")
     if note:
         notes.append(note)
+    if hours > MOST_HOURS:
+        notes.append(f"`[watch] keep_alive_hours` = {hours} is more than a year; {MOST_HOURS} is used")
+        hours = MOST_HOURS
     return Settings(mode=mode, hours=hours, notes=tuple(notes))
 
 
@@ -137,9 +146,19 @@ def create_call(moment: dt.datetime) -> str:
     return f"CronCreate(cron={json.dumps(cron_of(moment))}, recurring=false, prompt={json.dumps(PROMPT)})"
 
 
+def fires_later(job: dict, moment: dt.datetime | None) -> bool:
+    """Whether a pending task fires later than `moment` allows (any time, when no task is allowed). A task whose
+    next firing cannot be read is let be."""
+    at = job.get("next_fire_at")
+    if isinstance(at, bool) or not isinstance(at, (int, float)):
+        return False
+    return moment is None or at / 1000 > (moment + LATE_SLACK).timestamp()
+
+
 def ask(ctx, payload: dict, now: dt.datetime, last_turn=None) -> str:
     """What the keep-alive asks of this stop, as the block's text; "" for nothing. `last_turn` gives the session's
-    last real turn (a callable, asked only when a limit is set)."""
+    last real turn (a callable, asked only when a limit is set). With a limit, a keep-alive task pending later than
+    the limit allows - one set before the limit was - is replaced in the same block."""
     if payload.get("stop_hook_active"):
         return ""   # a second stop in a row is let through; the next stop asks again
     if ctx.me is None or ctx.ledger is None or ctx.sessions is None or ctx.me.kind != "background":
@@ -157,7 +176,20 @@ def ask(ctx, payload: dict, now: dt.datetime, last_turn=None) -> str:
     if work is None:
         return ""
     if work:
-        if crons or not isinstance(tasks, list) or tasks:
+        idle = isinstance(tasks, list) and not tasks
+        if chosen.hours and any(marked(job) for job in crons):
+            moment = fire_at(now, chosen.hours, last_turn() if callable(last_turn) else last_turn)
+            late = [str(job.get("id")) for job in crons
+                    if marked(job) and job.get("id") and fires_later(job, moment)]
+            if late:
+                stays = [job for job in crons if str(job.get("id")) not in late]
+                calls = [f"  CronDelete(id={json.dumps(found)})" for found in late]
+                if moment is not None and idle and not stays:
+                    calls.append(f"  {create_call(moment)}")
+                return ("flotilla keep-alive: your keep-alive task fires later than this project's "
+                        "`keep_alive_hours` allows. Make exactly these calls, then end your turn:\n"
+                        + "\n".join(calls))
+        if crons or not idle:
             return ""   # a pending task keeps the daemon away, flotilla's or the seat's own
         moment = fire_at(now, chosen.hours, (last_turn() if callable(last_turn) else last_turn)
                          if chosen.hours else None)

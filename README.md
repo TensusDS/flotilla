@@ -459,8 +459,9 @@ keep_alive_hours = 0       # 0 (default): no time limit; N: retired about N hour
 `"off"` (or `false`) asks for nothing and leaves a task already there alone; `true` means `"work"`. With a limit,
 the seat is retired about N hours after its last real turn: the last task fires 8 hours before that, and the
 daemon's own idle clock, which starts again after the firing, retires it. A limit of 8 hours or less has no effect
-beyond the daemon's own: no task is asked for. A value flotilla cannot read falls back to the default, and
-`flotilla fleet` says so.
+beyond the daemon's own: no task is asked for. A limit set while a keep-alive task is already pending replaces
+that task when it fires later than the limit allows. A limit above a year reads as a year. A value flotilla cannot
+read falls back to the default, and `flotilla fleet` says so.
 
 **A seat that is gone says why.** Where `flotilla fleet`, `flotilla status` and `flotilla watch --once` say a seat
 is not running, they add what Claude Code's daemon did to it, when its log says: `not running: retired by the Claude
