@@ -12,7 +12,9 @@ question (`Accounting`), so a batch costs rows plus commits in git calls, not ro
 
 from __future__ import annotations
 
+import json
 import re
+import tomllib
 
 from flotilla.ledger import approval, gitq
 from flotilla.ledger.model import Row, delivered
@@ -20,18 +22,27 @@ from flotilla.ledger.model import Row, delivered
 REVIEWED = frozenset({"accepted", "queued", "landed", "shipped", "walked", "closed"})
 LOCK_COMPANIONS = frozenset({"uv.lock", "package-lock.json", "Cargo.lock", "poetry.lock"})
 # A version value is a version and nothing else: no quotes, spaces, shell or control characters can ride in it.
-VALUE = r"v?[0-9][0-9A-Za-z.+-]*"
-VERSION_LINE = re.compile(r'[ \t]*"?version"?[ \t]*[=:][ \t]*(["\'])(' + VALUE + r')\1[ \t]*,?[ \t]*', re.ASCII)
-BARE_VERSION = re.compile(r"[ \t]*(" + VALUE + r")[ \t]*", re.ASCII)
-HUNK = re.compile(r"@@ -[0-9]+(,[0-9]+)? \+[0-9]+(,[0-9]+)? @@( .*)?", re.ASCII)
+VALUE = r"v?(?P<value>[0-9][0-9A-Za-z.+-]*)"
+VERSION_LINE = re.compile(r'[ \t]*(?:"version"|version)[ \t]*[=:][ \t]*(?P<q>["\'])' + VALUE + r"(?P=q)[ \t]*,?[ \t]*",
+                          re.ASCII)
+BARE_VERSION = re.compile(r"[ \t]*" + VALUE + r"[ \t]*", re.ASCII)
+# Any line that names a version key, however written: a file of no format read here may hold exactly one.
+ANY_VERSION_KEY = re.compile(r"""^[ \t]*["']?version["']?[ \t]*[=:]""", re.IGNORECASE | re.MULTILINE)
+HUNK = re.compile(r"@@ -(?P<a>[0-9]+)(?:,(?P<b>[0-9]+))? \+(?P<c>[0-9]+)(?:,(?P<d>[0-9]+))? @@(?: .*)?", re.ASCII)
 NO_NEWLINE = "\\ No newline at end of file"
-# The header lines a version file's own diff may carry before its first hunk. A created or deleted file, a mode
-# change, a binary or submodule summary, or anything else is not on this list and makes the commit not a release.
-DIFF_HEADER = ("--- ", "+++ ", "index ")
+# The header lines a version file's own diff may carry before its first hunk: the paths, and the blob line of a
+# regular file. A created or deleted file, a symlink, a mode change, a binary or submodule summary, or anything
+# else is not on this list and makes the commit not a release.
+DIFF_HEADER = re.compile(r"(?:--- |\+\+\+ ).*|index [0-9a-f]+\.\.[0-9a-f]+ 100(?:644|755)", re.ASCII)
 # Everything git is told here keeps the output to plain text hunks, whatever the person's git config says.
-SHOW_RELEASE = ("show", "--format=", "-U0", "--inter-hunk-context=0", "--text", "--no-color", "--no-ext-diff",
-                "--no-textconv", "--no-show-signature", "--no-notes", "--submodule=short", "--ignore-submodules=none",
-                "--no-renames")
+SHOW_RELEASE = ("show", "--format=", "-U0", "--inter-hunk-context=0", "--diff-algorithm=myers", "--text",
+                "--no-color", "--no-ext-diff", "--no-textconv", "--no-show-signature", "--no-notes",
+                "--submodule=short", "--ignore-submodules=none", "--no-renames")
+# Where a project keeps its own version, in the formats read whole; nothing else in such a file may change.
+TOML_VERSIONS = (("version",), ("project", "version"), ("tool", "poetry", "version"), ("package", "version"),
+                 ("workspace", "package", "version"))
+TOML_NAMES = (("project", "name"), ("tool", "poetry", "name"), ("package", "name"))
+TOML_LOCKS = frozenset({"uv.lock", "Cargo.lock", "poetry.lock"})
 
 
 def _git(ledger, *args: str) -> str | None:
@@ -109,7 +120,14 @@ def is_merge(ledger, sha: str) -> bool | None:
 
 
 def is_release(ledger, sha: str) -> bool:
-    """Only version files (and their locks) change, and only their version lines."""
+    """Only version files (and their locks) change, and in them only the project's own version, from one old value
+    to one new value, the same in every file.
+
+    Two readings must agree. The diff, line by line: every changed line is a version line replaced in place by the
+    same line with another value (`_version_move`). The files, whole: a JSON or TOML file parsed before and after
+    is equal once the project's own version is set to the new value, so a dependency's version line moved beside
+    the project's is not a release; a file of any other format holds exactly one version line (`_only_the_project`).
+    """
     files = set((ledger.profile.get("release") or {}).get("version_files") or [])
     if not files:
         return False
@@ -119,22 +137,21 @@ def is_release(ledger, sha: str) -> bool:
     paths = set(names.split("\0")) - {""}
     if not paths or not paths <= files | LOCK_COMPANIONS or not paths & files:
         return False
-    moves = [_version_move(ledger, sha, path) for path in sorted(paths)]
-    if None in moves:
+    moves = {_version_move(ledger, sha, path) for path in sorted(paths)}
+    if None in moves or len(moves) != 1:
         return False
-    # one release: every file moves from one old value to one new value, the same in every file
-    return len({move for move in moves}) == 1
+    return all(_only_the_project(ledger, sha, path, paths) for path in sorted(paths))
 
 
 def _version_move(ledger, sha: str, path: str) -> tuple[str, str] | None:
-    """The (old, new) version this commit's change to `path` makes, or None unless that is all it does.
+    """The (old, new) version this commit's change to `path` makes, or None unless that is all its diff shows.
 
-    Its diff must be one text section of an existing file whose every changed line is a version line, the removed
-    ones all holding one old value and the added ones one new value, as many added as removed - so a dependency's
-    `version` line changed beside the project's is not a release. Fails closed: git's output is read as bytes and
-    split on "\\n" only (a carriage return or form feed inside a line stays in it), and a line that is not a known
-    header before the first hunk, a well-formed hunk header, a changed line, or git's exact no-newline note right
-    after a changed line - a binary or submodule summary, a created or deleted file, a mode change - means None."""
+    One text section of an existing regular file; every hunk replaces as many lines as it removes, at the same
+    place, each added line the removed one with only its version value changed (same key, quotes, spacing and line
+    ending); every value moves from one old to one new, and they differ. Fails closed: git's output is read as
+    bytes, split on "\\n" only (a carriage return or form feed inside a line stays in it) and decoded strictly; a
+    line that is not a known header before the first hunk, a well-formed hunk header, a changed line, or git's
+    exact no-newline note right after one means None."""
     done = ledger.run(["git", "-C", str(ledger.root), *SHOW_RELEASE, sha, "--", path], capture_output=True,
                       check=False)
     if done.returncode != 0 or not done.stdout:
@@ -146,38 +163,154 @@ def _version_move(ledger, sha: str, path: str) -> tuple[str, str] | None:
     if lines[-1] == "":
         lines.pop()
     pattern = BARE_VERSION if path.rsplit("/", 1)[-1] == "VERSION" else VERSION_LINE
-    values: dict[str, list[str]] = {"-": [], "+": []}
+    moves: set[tuple[str, str]] = set()
+    notes = {"-": 0, "+": 0}
+    owed = {"-": 0, "+": 0}
+    removed: list[tuple[str, str]] = []
+    added: list[tuple[str, str]] = []
     sections = 0
-    in_hunk = after_change = False
+    in_hunk = False
+    last = ""
     for line in lines:
+        hunk = HUNK.fullmatch(line)
         if line.startswith("diff "):
             if sections:
                 return None
-            sections, in_hunk = 1, False
+            sections = 1
         elif not sections:
             return None
-        elif HUNK.fullmatch(line):
-            in_hunk, after_change = True, False
+        elif hunk:
+            span = int(hunk["b"] or 1)
+            if owed["-"] or owed["+"] or hunk["a"] != hunk["c"] or span != int(hunk["d"] or 1) or span < 1:
+                return None
+            owed, in_hunk, last = {"-": span, "+": span}, True, ""
         elif not in_hunk:
-            if not line.startswith(DIFF_HEADER):
+            if not DIFF_HEADER.fullmatch(line):
                 return None
-        elif line[:1] in values:
-            text = line[1:]
-            if text.endswith("\r"):
-                text = text[:-1]  # a CRLF file's line ending, not content
-            found = pattern.fullmatch(text)
-            if not found:
+        elif line[:1] in ("-", "+"):
+            sign = line[0]
+            if not owed[sign] or (sign == "-" and added):
                 return None
-            values[line[0]].append(found.group(found.lastindex).removeprefix("v"))
-            after_change = True
-        elif line == NO_NEWLINE and after_change:
-            after_change = False
+            shaped = _shape(pattern, line[1:])
+            if shaped is None:
+                return None
+            owed[sign] -= 1
+            (removed if sign == "-" else added).append(shaped)
+            last = sign
+            if not owed["-"] and not owed["+"]:
+                for (before, old), (after, new) in zip(removed, added):
+                    if before != after or old == new:
+                        return None
+                    moves.add((old, new))
+                removed, added = [], []
+        elif line == NO_NEWLINE and last:
+            notes[last] += 1
+            last = ""
         else:
             return None
-    old, new = set(values["-"]), set(values["+"])
-    if len(old) != 1 or len(new) != 1 or len(values["-"]) != len(values["+"]):
+    if owed["-"] or owed["+"] or notes["-"] != notes["+"] or len(moves) != 1:
         return None
-    return old.pop(), new.pop()
+    return moves.pop()
+
+
+def _shape(pattern, text: str) -> tuple[str, str] | None:
+    """A version line as (everything but its value, its value), or None if it is not one."""
+    ending = ""
+    if text.endswith("\r"):
+        text, ending = text[:-1], "\r"  # a CRLF file's line ending, not content
+    found = pattern.fullmatch(text)
+    if not found:
+        return None
+    return text[:found.start("value")] + "\0" + text[found.end("value"):] + ending, found["value"]
+
+
+def _only_the_project(ledger, sha: str, path: str, paths: set[str]) -> bool:
+    """Whether `path` before and after this commit differs in the project's own version only (see `is_release`)."""
+    before, after = _blob(ledger, f"{sha}^", path), _blob(ledger, sha, path)
+    if before is None or after is None:
+        return False
+    name = path.rsplit("/", 1)[-1]
+    try:
+        if name.endswith(".json"):
+            places = [("version",)] + ([("packages", "", "version")] if name == "package-lock.json" else [])
+            return _equal_but(_json(before), _json(after), places)
+        if name in TOML_LOCKS:
+            own = _project_name(ledger, sha, paths)
+            old, new = tomllib.loads(before), tomllib.loads(after)
+            entries, moved = old.get("package"), new.get("package")
+            if own is None or not isinstance(entries, list) or not isinstance(moved, list):
+                return False
+            if len(entries) != len(moved):
+                return False
+            for entry, then in zip(entries, moved):
+                if isinstance(entry, dict) and isinstance(then, dict) and _normal(entry.get("name")) == own:
+                    _equal_but(entry, then, [("version",)])
+            return old == new
+        if name.endswith(".toml"):
+            return _equal_but(tomllib.loads(before), tomllib.loads(after), TOML_VERSIONS)
+    except (ValueError, RecursionError):  # json and tomllib raise ValueError subclasses on a malformed file
+        return False
+    if name == "VERSION":
+        return len([line for line in before.split("\n") if line.strip()]) == 1
+    return len(ANY_VERSION_KEY.findall(before)) == 1
+
+
+def _blob(ledger, revision: str, path: str) -> str | None:
+    done = ledger.run(["git", "-C", str(ledger.root), "cat-file", "blob", f"{revision}:{path}"], capture_output=True,
+                      check=False)
+    if done.returncode != 0:
+        return None
+    try:
+        return done.stdout.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def _json(text: str):
+    def unique(pairs):
+        keys = [key for key, _ in pairs]
+        if len(keys) != len(set(keys)):
+            raise ValueError("a key repeated")
+        return dict(pairs)
+    return json.loads(text, object_pairs_hook=unique)
+
+
+def _equal_but(old, new, places) -> bool:
+    """Whether `old` equals `new` once each of `places` present in both takes `new`'s string there (sets it in
+    `old`)."""
+    for place in places:
+        here, there = old, new
+        for key in place[:-1]:
+            here = here.get(key) if isinstance(here, dict) else None
+            there = there.get(key) if isinstance(there, dict) else None
+        if isinstance(here, dict) and isinstance(there, dict) and place[-1] in here \
+                and isinstance(there.get(place[-1]), str):
+            here[place[-1]] = there[place[-1]]
+    return old == new
+
+
+def _normal(name) -> str | None:
+    return re.sub(r"[-_.]+", "-", name).lower() if isinstance(name, str) else None
+
+
+def _project_name(ledger, sha: str, paths: set[str]) -> str | None:
+    """The project's name, from the TOML version files this commit changes; None unless there is exactly one."""
+    found = set()
+    for path in paths:
+        if not path.endswith(".toml"):
+            continue
+        text = _blob(ledger, sha, path)
+        try:
+            doc = tomllib.loads(text) if text is not None else {}
+        except ValueError:
+            return None
+        for place in TOML_NAMES:
+            here = doc
+            for key in place:
+                here = here.get(key) if isinstance(here, dict) else None
+            if isinstance(here, str):
+                found.add(_normal(here))
+    return found.pop() if len(found) == 1 else None
 
 
 def _commit_patch(ledger, sha: str) -> str | None:
