@@ -31,8 +31,8 @@ from pathlib import Path
 from flotilla.ledger import views
 
 MARKER = "flotilla keep-alive:"
-#: How far ahead a keep-alive task is set. A task due 20 h ahead was measured to keep a seat; one six days ahead
-#: is being measured. One place to change it when that probe reports.
+#: How far ahead a keep-alive task is set. A seat holding a task due six days ahead was measured to be kept past
+#: the daemon's 8 h (2026-12-17/18). One place to change it if a later measurement says otherwise.
 HORIZON = dt.timedelta(days=6)
 #: How long the Claude Code daemon lets a background session stand idle before it retires it: 8 h, measured on
 #: 2.1.350 (hundreds of `bg retire <id>: settled, idle 8h` lines). A fired keep-alive task is itself a turn, and the

@@ -15,6 +15,9 @@ fixed by a release, or found fixed - leaves its section for **Done** at the bott
   state, not per project, so a same-named lead of another project could make `flotilla revive` refuse falsely ("a
   live session this project knows as ... already runs"). The names journal hands each name out once, which makes
   it unlikely. *(checked 2026-12-17 against f38e61e: still [P] - flotilla/fleet/gone.py:309)*
+- **The keep-alive settings note hard-codes "30 days"** (review of d8f51ca): the note for a `keep_alive_hours`
+  above the most spells the cap as text rather than deriving it from `TURNS_KEPT`, and reads awkwardly ("is
+  more than the most, 30 days"). *(checked 2026-12-18 against d8f51ca: still [P] - flotilla/watch/keepalive.py:86)*
 
 ## From the review of 0.34.1 (2026-12-12, the repository key keeps a non-default port)
 

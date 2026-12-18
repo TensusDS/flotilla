@@ -71,10 +71,10 @@ fleet.
 **Pin a release** instead, to choose when you move: name a tag on the first line (the tags are listed in
 [CHANGELOG.md](CHANGELOG.md)):
 
-    claude plugin marketplace add TensusDS/flotilla#v0.34.1 --scope project
+    claude plugin marketplace add TensusDS/flotilla#v0.35.0 --scope project
     claude plugin install flotilla@flotilla --scope project
 
-That writes `"ref": "v0.34.1"` into the project's settings and installs that release; `claude plugin update` stays on
+That writes `"ref": "v0.35.0"` into the project's settings and installs that release; `claude plugin update` stays on
 it. A machine keeps one marketplace of a name for all its projects, so give the projects on one machine the same
 channel or pin; `/flotilla:doctor` names a pin the machine does not follow. And a tag can be moved on GitHub, so a pin
 chooses when you move, not who can change what the tag names.
@@ -443,8 +443,8 @@ for hours (eight, in the daemon logs seen so far), and a seat spends most of its
 reader, you. A retired seat loses its context, and a letter sent to it goes unread. So while a seat has open work -
 a row it owns, reads or holds the move on, or whose wait names it, waits included; for the orchestrator, any open row or a question waiting
 on you - it holds one scheduled task of Claude Code's (`CronCreate`, kept in the session's memory), which keeps the
-daemon away and costs nothing until it fires, six days on (a constant still being measured: a task due 20 hours
-ahead was measured to keep a seat, one due six days ahead is being measured). flotilla's Stop hook names the exact call for the seat
+daemon away and costs nothing until it fires, six days on (measured: a seat holding a task due six days ahead
+was kept past the daemon's 8 hours). flotilla's Stop hook names the exact call for the seat
 to make, and asks it to delete the task (`CronDelete`) once its work is done, so an idle seat with nothing to do may
 still be retired. When the task fires, the seat ends that turn at once and the hook asks for the next one. A seat
 that holds a scheduled task of its own is asked for nothing: any pending task keeps the daemon away. It is set in

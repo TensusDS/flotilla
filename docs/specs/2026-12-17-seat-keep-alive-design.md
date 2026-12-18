@@ -23,9 +23,9 @@ not, a letter sent to a retired seat is never read, and `flotilla fleet` says on
 - **`claude agents --json --all` keeps stopped sessions**, with their short `id`, `name` and `sessionId` and no
   `pid`. A retired seat can be found by name and matched to its `bg retire <id>` line in the daemon log.
 - **Session-scoped tasks are in memory only**: a respawned session starts with none.
-- **Still being measured:** whether a task due days ahead, not hours, also counts (a probe holding a task due six
-  days later was raised 2026-12-17 18:17 UTC). Until it reports, the design below keeps the horizon a setting
-  constant that a measurement can change in one place.
+- **A task due days ahead counts too**: a probe holding a one-shot task due six days later, raised 2026-12-17
+  18:17 UTC, was still alive and unretired at 03:07 UTC the next day, 8 h 50 m on, while the daemon kept running.
+  The horizon stays a constant that a later measurement can change in one place.
 
 ## The person's rulings (2026-12-17)
 
@@ -99,7 +99,8 @@ the daemon's idle clock starts again after it (review of a056ca0).
   minutes (`LATE_SLACK`) after the limit's fire time - one armed six days ahead before the limit was set - is
   replaced in the same single block: `CronDelete` it, then `CronCreate` the right one (none when no task is allowed,
   or when the seat's own task remains and keeps the daemon away). With no recorded turn the hook cannot tell, and
-  asks for nothing.
+  asks for nothing - except with N of `DAEMON_IDLE` or less, where no task is ever allowed, so a pending marked
+  task is deleted whatever the record says.
 
 **The last real turn** is the start of the last turn that was not started by the keep-alive task's own firing:
 a letter, the person's message, a task's end. The UserPromptSubmit hook records it per session in the fleet's

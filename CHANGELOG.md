@@ -3,19 +3,19 @@
 Every release is a tagged commit on GitHub. flotilla is pre-1.0: a minor version may change an interface. Why
 each change was made is in [docs/specs/2026-09-22-decisions-log.md](docs/specs/2026-09-22-decisions-log.md).
 
-## Unreleased
+## 0.35.0 - 2026-12-18
 
 Claude Code's daemon retires a background session after it has stood idle for hours; a seat waiting on a letter, a
 reader or you lost its context that way, and `flotilla fleet` said only `not running` (issue #12).
 
 - **A seat with open work is kept alive.** Its Stop hook asks it to hold one scheduled task (`CronCreate`, with a
   prompt starting `flotilla keep-alive:`), which keeps the daemon away and costs nothing until it fires - six days
-  later, a constant still being measured (a task due 20 hours ahead was measured to keep a seat); once the seat's
+  later (measured: a seat holding a task due six days ahead was kept past the daemon's 8 hours); once the seat's
   work is done, it is asked to delete it. The orchestrator is kept while any row is open or a question waits on
   you. Set it under `[watch]` in the profile: `keep_alive = "work"` (default, or `true`) or `"off"` (or `false`),
   and `keep_alive_hours = N` to have a seat retired about N hours after its last real turn; a limit of 8 hours or
-  less has no effect beyond the daemon's own idle clock. The Stop guard does not count this task as something that
-  will wake a seat.
+  less has no effect beyond the daemon's own idle clock, and one above 30 days (720 hours) is cut to 30 days. The
+  Stop guard does not count this task as something that will wake a seat.
 - **A gone seat says why.** `flotilla fleet`, `flotilla status` and `flotilla watch --once` add the daemon's reason
   where they say a seat is not running - `retired by the Claude Code daemon after 8 h idle at 07:09 UTC`, or
   `stopped ... for low memory` - read from the end of Claude Code's `daemon.log`.
