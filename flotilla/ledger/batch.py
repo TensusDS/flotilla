@@ -19,14 +19,19 @@ from flotilla.ledger.model import Row, delivered
 
 REVIEWED = frozenset({"accepted", "queued", "landed", "shipped", "walked", "closed"})
 LOCK_COMPANIONS = frozenset({"uv.lock", "package-lock.json", "Cargo.lock", "poetry.lock"})
-VERSION_LINE = re.compile(r'^\s*"?version"?\s*[=:]\s*"[0-9][^"]*"\s*,?\s*$')
-BARE_VERSION = re.compile(r"^\s*v?[0-9][0-9A-Za-z.+-]*\s*$")
-# The header lines a version file's own diff may carry before its first hunk. A mode change, a binary or
-# submodule summary, or anything else is not on this list and makes the commit not a release.
-DIFF_HEADER = ("--- ", "+++ ", "index ", "new file mode ", "deleted file mode ")
+# A version value is a version and nothing else: no quotes, spaces, shell or control characters can ride in it.
+VALUE = r"v?[0-9][0-9A-Za-z.+-]*"
+VERSION_LINE = re.compile(r'[ \t]*"?version"?[ \t]*[=:][ \t]*(["\'])(' + VALUE + r')\1[ \t]*,?[ \t]*', re.ASCII)
+BARE_VERSION = re.compile(r"[ \t]*(" + VALUE + r")[ \t]*", re.ASCII)
+HUNK = re.compile(r"@@ -[0-9]+(,[0-9]+)? \+[0-9]+(,[0-9]+)? @@( .*)?", re.ASCII)
+NO_NEWLINE = "\\ No newline at end of file"
+# The header lines a version file's own diff may carry before its first hunk. A created or deleted file, a mode
+# change, a binary or submodule summary, or anything else is not on this list and makes the commit not a release.
+DIFF_HEADER = ("--- ", "+++ ", "index ")
 # Everything git is told here keeps the output to plain text hunks, whatever the person's git config says.
-SHOW_RELEASE = ("show", "--format=", "-U0", "--text", "--no-color", "--no-ext-diff", "--no-textconv",
-                "--no-show-signature", "--no-notes", "--submodule=short", "--ignore-submodules=none", "--no-renames")
+SHOW_RELEASE = ("show", "--format=", "-U0", "--inter-hunk-context=0", "--text", "--no-color", "--no-ext-diff",
+                "--no-textconv", "--no-show-signature", "--no-notes", "--submodule=short", "--ignore-submodules=none",
+                "--no-renames")
 
 
 def _git(ledger, *args: str) -> str | None:
@@ -114,40 +119,65 @@ def is_release(ledger, sha: str) -> bool:
     paths = set(names.split("\0")) - {""}
     if not paths or not paths <= files | LOCK_COMPANIONS or not paths & files:
         return False
-    return all(_only_version_lines(ledger, sha, path) for path in paths)
-
-
-def _only_version_lines(ledger, sha: str, path: str) -> bool:
-    """Whether this commit's change to `path` is one text diff whose every changed line is a version line.
-
-    Fails closed: a line that is neither a known header before the first hunk nor a changed line (or git's
-    "\\ No newline" note) inside one - a binary or submodule summary, a mode change, a second section - means no.
-    Lines are split on "\\n" only, so a carriage return or form feed inside a line stays in it and is read."""
-    body = _git(ledger, *SHOW_RELEASE, sha, "--", path)
-    if not body:
+    moves = [_version_move(ledger, sha, path) for path in sorted(paths)]
+    if None in moves:
         return False
-    pattern = BARE_VERSION if path.rsplit("/", 1)[-1] == "VERSION" else VERSION_LINE
-    lines = body.split("\n")
+    # one release: every file moves from one old value to one new value, the same in every file
+    return len({move for move in moves}) == 1
+
+
+def _version_move(ledger, sha: str, path: str) -> tuple[str, str] | None:
+    """The (old, new) version this commit's change to `path` makes, or None unless that is all it does.
+
+    Its diff must be one text section of an existing file whose every changed line is a version line, the removed
+    ones all holding one old value and the added ones one new value, as many added as removed - so a dependency's
+    `version` line changed beside the project's is not a release. Fails closed: git's output is read as bytes and
+    split on "\\n" only (a carriage return or form feed inside a line stays in it), and a line that is not a known
+    header before the first hunk, a well-formed hunk header, a changed line, or git's exact no-newline note right
+    after a changed line - a binary or submodule summary, a created or deleted file, a mode change - means None."""
+    done = ledger.run(["git", "-C", str(ledger.root), *SHOW_RELEASE, sha, "--", path], capture_output=True,
+                      check=False)
+    if done.returncode != 0 or not done.stdout:
+        return None
+    try:
+        lines = done.stdout.decode("utf-8").split("\n")
+    except UnicodeDecodeError:
+        return None
     if lines[-1] == "":
         lines.pop()
-    sections = changed = 0
-    in_hunk = False
+    pattern = BARE_VERSION if path.rsplit("/", 1)[-1] == "VERSION" else VERSION_LINE
+    values: dict[str, list[str]] = {"-": [], "+": []}
+    sections = 0
+    in_hunk = after_change = False
     for line in lines:
         if line.startswith("diff "):
-            sections += 1
-            in_hunk = False
-        elif line.startswith("@@") and sections:
-            in_hunk = True
+            if sections:
+                return None
+            sections, in_hunk = 1, False
+        elif not sections:
+            return None
+        elif HUNK.fullmatch(line):
+            in_hunk, after_change = True, False
         elif not in_hunk:
-            if not sections or not line.startswith(DIFF_HEADER):
-                return False
-        elif line[:1] in ("+", "-"):
-            if not pattern.match(line[1:]):
-                return False
-            changed += 1
-        elif not line.startswith("\\"):
-            return False
-    return sections == 1 and changed > 0
+            if not line.startswith(DIFF_HEADER):
+                return None
+        elif line[:1] in values:
+            text = line[1:]
+            if text.endswith("\r"):
+                text = text[:-1]  # a CRLF file's line ending, not content
+            found = pattern.fullmatch(text)
+            if not found:
+                return None
+            values[line[0]].append(found.group(found.lastindex).removeprefix("v"))
+            after_change = True
+        elif line == NO_NEWLINE and after_change:
+            after_change = False
+        else:
+            return None
+    old, new = set(values["-"]), set(values["+"])
+    if len(old) != 1 or len(new) != 1 or len(values["-"]) != len(values["+"]):
+        return None
+    return old.pop(), new.pop()
 
 
 def _commit_patch(ledger, sha: str) -> str | None:
