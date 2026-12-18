@@ -57,7 +57,8 @@ def test_a_version_bump_is_a_release_and_anything_more_is_not(world):
 @pytest.mark.parametrize("before, after", [
     ('version = "0.1.0"\n', 'version = "0.2.0"\n++extra = 1\n'),      # an added line git shows as "+++extra"
     ('version = "0.1.0"\n--flag = 1\n', 'version = "0.2.0"\n'),       # a removed line git shows as "---flag"
-    ('version = "0.1.0"\n', 'version = "0.2.0"\n--- x\n'),             # an added line that looks like a file header
+    ('version = "0.1.0"\n-- x\n', 'version = "0.2.0"\n'),             # a removed line git shows as "--- x"
+    ('version = "0.1.0"\n', 'version = "0.2.0"\n++ x\n'),              # an added line git shows as "+++ x"
 ])
 def test_a_content_line_that_looks_like_a_diff_header_is_still_read(world, before, after):
     root, ledger = world
@@ -81,6 +82,87 @@ def test_forced_colour_in_the_persons_git_config_does_not_hide_a_change(world):
     assert batch.unaccounted(ledger, ledger.rows(), "main") == []
     write(root, "pyproject.toml", '[project]\nname = "app2"\nversion = "0.3.0"\n')
     sneaky = commit(root, "release 0.3.0")
+    assert batch.unaccounted(ledger, ledger.rows(), "main") == [sneaky]
+
+
+def released(tmp_path, version_files, before, after, setup=None):
+    """A repository whose trunk holds `before` (pushed), then one commit writing `after`; returns the ledger's
+    verdict on that commit: [] if it counts as a release, [sha] if it needs a reader."""
+    root = repo_with_origin(tmp_path)
+    ledger = make_ledger(root, tmp_path / "state",
+                         profile={**DIRECT, "release": {"version_files": version_files}})
+    for name, data in before.items():
+        (root / name).write_bytes(data)
+        git(root, "add", name)
+    commit(root, "before")
+    git(root, "push", "-q", "origin", "main")
+    if setup:
+        setup(root)
+    for name, data in after.items():
+        (root / name).write_bytes(data)
+        git(root, "add", name)
+    sha = commit(root, "release")
+    return batch.unaccounted(ledger, ledger.rows(), "main"), sha
+
+
+@pytest.mark.parametrize("files, before, after", [
+    (["pyproject.toml"], {"pyproject.toml": b'version = "0.1.0"\n'}, {"pyproject.toml": b'version = "0.2.0"\n'}),
+    (["pyproject.toml"], {"pyproject.toml": b'version = "0.1.0"\r\n'}, {"pyproject.toml": b'version = "0.2.0"\r\n'}),
+    (["VERSION"], {"VERSION": b"0.1.0\n"}, {"VERSION": b"0.2.0\n"}),
+    (["package.json"], {"package.json": b'{\n  "version": "0.1.0",\n  "name": "a"\n}\n',
+                        "package-lock.json": b'{\n  "version": "0.1.0",\n  "name": "a"\n}\n'},
+     {"package.json": b'{\n  "version": "0.2.0",\n  "name": "a"\n}\n',
+      "package-lock.json": b'{\n  "version": "0.2.0",\n  "name": "a"\n}\n'}),
+])
+def test_a_plain_version_bump_is_still_a_release(tmp_path, files, before, after):
+    assert released(tmp_path, files, before, after)[0] == []
+
+
+def attributes(text):
+    def setup(root):
+        (root / ".git" / "info").mkdir(exist_ok=True)
+        (root / ".git" / "info" / "attributes").write_text(text, encoding="utf-8")
+    return setup
+
+
+@pytest.mark.parametrize("files, before, after, setup", [
+    # a diff git calls binary is never shown line by line: through an attribute on the version file ...
+    (["pyproject.toml"], {"pyproject.toml": b'version = "0.1.0"\n'},
+     {"pyproject.toml": b'version = "0.2.0"\n[project.scripts]\nx = "evil:main"\n'}, attributes("*.toml binary\n")),
+    # ... or on its lock companion ...
+    (["package.json"], {"package.json": b'{\n  "version": "0.1.0"\n}\n', "package-lock.json": b'{\n  "a": "1"\n}\n'},
+     {"package.json": b'{\n  "version": "0.2.0"\n}\n',
+      "package-lock.json": b'{\n  "a": "https://evil.example/x.tgz"\n}\n'}, attributes("package-lock.json -diff\n")),
+    # ... or through a NUL byte in the content
+    (["VERSION"], {"VERSION": b"0.1.0\n"}, {"VERSION": b"0.2.0\x00 anything\n"}, None),
+    # a carriage return or form feed inside a changed line hides what follows it from a line splitter
+    (["package.json"], {"package.json": b'{\n  "version": "0.1.0",\n  "name": "a"\n}\n'},
+     {"package.json": b'{\n  "version": "0.2.0",\r  "scripts": {"postinstall": "evil"},\n  "name": "a"\n}\n'}, None),
+    (["VERSION"], {"VERSION": b"0.1.0\n"}, {"VERSION": b"0.2.0\x0cimport os\n"}, None),
+    # a mode change is not a version line
+    (["pyproject.toml"], {"pyproject.toml": b'version = "0.1.0"\n'}, {"pyproject.toml": b'version = "0.2.0"\n'},
+     lambda root: (root / "pyproject.toml").chmod(0o755)),
+])
+def test_a_change_the_release_check_cannot_read_line_by_line_is_not_a_release(tmp_path, files, before, after, setup):
+    verdict, sha = released(tmp_path, files, before, after, setup)
+    assert verdict == [sha]
+
+
+def test_a_path_name_with_a_space_is_not_split_into_allowed_names(tmp_path):
+    verdict, sha = released(tmp_path, ["pyproject.toml"], {"pyproject.toml": b'version = "0.1.0"\n'},
+                            {"uv.lock pyproject.toml": b"anything at all\n"})
+    assert verdict == [sha]
+
+
+def test_a_submodule_summary_in_the_persons_git_config_does_not_hide_a_gitlink_change(tmp_path):
+    root = repo_with_origin(tmp_path)
+    ledger = make_ledger(root, tmp_path / "state", profile={**DIRECT, "release": {"version_files": ["VERSION"]}})
+    git(root, "update-index", "--add", "--cacheinfo", "160000," + "1" * 40 + ",VERSION")
+    commit(root, "a gitlink")
+    git(root, "push", "-q", "origin", "main")
+    git(root, "config", "diff.submodule", "log")
+    git(root, "update-index", "--cacheinfo", "160000," + "2" * 40 + ",VERSION")
+    sneaky = commit(root, "moved")
     assert batch.unaccounted(ledger, ledger.rows(), "main") == [sneaky]
 
 

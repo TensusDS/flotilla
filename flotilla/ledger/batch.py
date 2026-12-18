@@ -21,7 +21,12 @@ REVIEWED = frozenset({"accepted", "queued", "landed", "shipped", "walked", "clos
 LOCK_COMPANIONS = frozenset({"uv.lock", "package-lock.json", "Cargo.lock", "poetry.lock"})
 VERSION_LINE = re.compile(r'^\s*"?version"?\s*[=:]\s*"[0-9][^"]*"\s*,?\s*$')
 BARE_VERSION = re.compile(r"^\s*v?[0-9][0-9A-Za-z.+-]*\s*$")
-DIFF_NOISE = ("+++", "---", "@@", "diff ", "index ", "new file", "deleted file", "similarity", "rename ")
+# The header lines a version file's own diff may carry before its first hunk. A mode change, a binary or
+# submodule summary, or anything else is not on this list and makes the commit not a release.
+DIFF_HEADER = ("--- ", "+++ ", "index ", "new file mode ", "deleted file mode ")
+# Everything git is told here keeps the output to plain text hunks, whatever the person's git config says.
+SHOW_RELEASE = ("show", "--format=", "-U0", "--text", "--no-color", "--no-ext-diff", "--no-textconv",
+                "--no-show-signature", "--no-notes", "--submodule=short", "--ignore-submodules=none", "--no-renames")
 
 
 def _git(ledger, *args: str) -> str | None:
@@ -103,33 +108,46 @@ def is_release(ledger, sha: str) -> bool:
     files = set((ledger.profile.get("release") or {}).get("version_files") or [])
     if not files:
         return False
-    names = _git(ledger, "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", sha)
+    names = _git(ledger, "diff-tree", "-z", "--no-commit-id", "--name-only", "--no-renames", "-r", "--root", sha)
     if not names:
         return False
-    paths = set(names.split())
-    if not paths <= files | LOCK_COMPANIONS or not paths & files:
+    paths = set(names.split("\0")) - {""}
+    if not paths or not paths <= files | LOCK_COMPANIONS or not paths & files:
         return False
-    for path in paths:
-        body = _git(ledger, "show", "--format=", "-U0", "--ignore-submodules=none", "--no-ext-diff", "--no-textconv",
-                    "--no-color", sha, "--", path)
-        if body is None:
-            return False
-        bare = path.rsplit("/", 1)[-1] == "VERSION"
-        # A "+++"/"---" line is a file header only before the first hunk of its "diff " section; inside a hunk it
-        # is a changed content line ("++x" added shows as "+++x"), and is read like any other.
-        header = False
-        for line in body.splitlines():
-            if line.startswith("diff "):
-                header = True
-                continue
-            if line.startswith("@@"):
-                header = False
-                continue
-            if not line or (header and line.startswith(DIFF_NOISE)):
-                continue
-            if line[0] in "+-" and not (BARE_VERSION if bare else VERSION_LINE).match(line[1:]):
+    return all(_only_version_lines(ledger, sha, path) for path in paths)
+
+
+def _only_version_lines(ledger, sha: str, path: str) -> bool:
+    """Whether this commit's change to `path` is one text diff whose every changed line is a version line.
+
+    Fails closed: a line that is neither a known header before the first hunk nor a changed line (or git's
+    "\\ No newline" note) inside one - a binary or submodule summary, a mode change, a second section - means no.
+    Lines are split on "\\n" only, so a carriage return or form feed inside a line stays in it and is read."""
+    body = _git(ledger, *SHOW_RELEASE, sha, "--", path)
+    if not body:
+        return False
+    pattern = BARE_VERSION if path.rsplit("/", 1)[-1] == "VERSION" else VERSION_LINE
+    lines = body.split("\n")
+    if lines[-1] == "":
+        lines.pop()
+    sections = changed = 0
+    in_hunk = False
+    for line in lines:
+        if line.startswith("diff "):
+            sections += 1
+            in_hunk = False
+        elif line.startswith("@@") and sections:
+            in_hunk = True
+        elif not in_hunk:
+            if not sections or not line.startswith(DIFF_HEADER):
                 return False
-    return True
+        elif line[:1] in ("+", "-"):
+            if not pattern.match(line[1:]):
+                return False
+            changed += 1
+        elif not line.startswith("\\"):
+            return False
+    return sections == 1 and changed > 0
 
 
 def _commit_patch(ledger, sha: str) -> str | None:
