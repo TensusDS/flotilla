@@ -130,8 +130,13 @@ def is_release(ledger, sha: str) -> bool:
     files = set((ledger.profile.get("release") or {}).get("version_files") or [])
     if not files:
         return False
-    names = _git(ledger, "diff-tree", "-z", "--no-commit-id", "--name-only", "--no-renames", "-r", "--root", sha)
-    if not names:
+    listed = ledger.run(["git", "-C", str(ledger.root), "diff-tree", "-z", "--no-commit-id", "--name-only",
+                         "--no-renames", "-r", "--root", sha], capture_output=True, check=False)
+    if listed.returncode != 0 or not listed.stdout:
+        return False
+    try:
+        names = listed.stdout.decode("utf-8")  # -z prints names raw: one no codec reads is no version file
+    except UnicodeDecodeError:
         return False
     paths = set(names.split("\0")) - {""}
     if not paths or not paths <= files | LOCK_COMPANIONS or not paths & files:

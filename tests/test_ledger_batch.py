@@ -119,6 +119,7 @@ def test_a_plain_version_bump_is_still_a_release(tmp_path, files, before, after)
 
 
 PACKAGE = b'{\n  "name": "app",\n  "version": "0.1.0",\n  "dependencies": {\n    "left": "^1.0.0"\n  }\n}\n'
+DEEP = b"[" * 100000 + b"]" * 100000
 PYPROJECT = b'[project]\nname = "app"\nversion = "0.1.0"\n'
 
 
@@ -210,15 +211,15 @@ def test_other_plain_releases_still_count(tmp_path, files, before, after, setup)
     # a version line moved from the project's table into a dependency's
     (["Cargo.toml"], {"Cargo.toml": b'[package]\nname = "a"\nversion = "0.1.0"\n[dependencies.serde]\npath = "s"\n'},
      {"Cargo.toml": b'[package]\nname = "a"\n[dependencies.serde]\npath = "s"\nversion = "0.2.0"\n'}, None),
-    # a file of no format read whole, with a second version key: on its own line, mid-line, or behind a lone
-    # carriage return some readers take for a line break
+    # a file of no format read whole that holds a second version key - on its own line, mid-line, or behind a lone
+    # carriage return some readers take for a line break - is more than the version line
     (["version.env"], {"version.env": b'version="0.1.0"\nVERSION="0.1.0"\n'},
      {"version.env": b'version="0.2.0"\nVERSION="0.1.0"\n'}, None),
     (["release.yaml"], {"release.yaml": b'{name: app, version: "9.9.9"}\ntool:\n  version: "0.1.0"\n'},
      {"release.yaml": b'{name: app, version: "9.9.9"}\ntool:\n  version: "0.2.0"\n'}, None),
     (["release.yaml"], {"release.yaml": b'name: app\rversion: "9.9.9"\ntool:\n  version: "0.1.0"\n'},
      {"release.yaml": b'name: app\rversion: "9.9.9"\ntool:\n  version: "0.2.0"\n'}, None),
-    # a YAML complex key, an escaped key, an anchor, a control character: not plain lines
+    # a YAML complex key, an escaped key, an anchor, a control character: each more than the version line
     (["release.yaml"], {"release.yaml": b'? version\n: "9.9.9"\ntool:\n  version: "0.1.0"\n'},
      {"release.yaml": b'? version\n: "9.9.9"\ntool:\n  version: "0.2.0"\n'}, None),
     (["release.yaml"], {"release.yaml": b'"vers\\x69on": "9.9.9"\ntool:\n  version: "0.1.0"\n'},
@@ -245,6 +246,19 @@ def test_other_plain_releases_still_count(tmp_path, files, before, after, setup)
     # a JSON version file that is not an object
     (["package.json"], {"package.json": b'[\n  {\n    "version": "0.1.0"\n  }\n]\n'},
      {"package.json": b'[\n  {\n    "version": "0.2.0"\n  }\n]\n'}, None),
+    # a line ending added along with the version
+    (["VERSION"], {"VERSION": b"0.1.0"}, {"VERSION": b"0.2.0\n"}, None),
+    # a lock companion moved with no version file beside it
+    (["package.json"], {"package.json": PACKAGE, "package-lock.json": lock(b"1.2.3")},
+     {"package-lock.json": lock(b"1.2.3", own=b"0.2.0")}, None),
+    # a JSON key written twice: a reader keeping the first sees a move a last-key parse does not
+    (["package.json"], {"package.json": b'{\n  "version": "0.1.0",\n  "name": "a",\n  "version": "0.1.0"\n}\n'},
+     {"package.json": b'{\n  "version": "0.2.0",\n  "name": "a",\n  "version": "0.1.0"\n}\n'}, None),
+    # a JSON file nested too deep to parse, and one with bytes no codec reads in a line the diff does not show
+    (["package.json"], {"package.json": b'{\n  "version": "0.1.0",\n  "x": ' + DEEP + b"\n}\n"},
+     {"package.json": b'{\n  "version": "0.2.0",\n  "x": ' + DEEP + b"\n}\n"}, None),
+    (["package.json"], {"package.json": b'{\n  "version": "0.1.0",\n  "x": "\xff"\n}\n'},
+     {"package.json": b'{\n  "version": "0.2.0",\n  "x": "\xff"\n}\n'}, None),
 ])
 def test_a_version_change_that_carries_anything_else_is_not_a_release(tmp_path, files, before, after, setup):
     verdict, sha = released(tmp_path, files, before, after, setup)
@@ -265,6 +279,13 @@ def test_a_symlinked_version_file_pointed_elsewhere_is_not_a_release(tmp_path):
     git(root, "add", "VERSION")
     sneaky = commit(root, "moved")
     assert batch.unaccounted(ledger, ledger.rows(), "main") == [sneaky]
+
+
+def test_a_file_name_no_codec_reads_is_a_verdict_not_a_crash(tmp_path):
+    import os
+    verdict, sha = released(tmp_path, ["VERSION"], {"VERSION": b"0.1.0\n"},
+                            {"VERSION": b"0.2.0\n", os.fsdecode(b"x\xff.txt"): b"anything\n"})
+    assert verdict == [sha]
 
 
 def test_a_deleted_or_created_version_file_is_not_a_release(tmp_path):
