@@ -142,6 +142,18 @@ def no_seat_is_held_at_start(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_stopped_session_is_asked(monkeypatch):
+    """Saying why a seat is gone asks the real `claude agents --json --all`; no test does unless it passes its own
+    runner (tests/test_gone.py). Claude Code's daemon log is read from CLAUDE_CONFIG_DIR, which no_real_crontab
+    points into the test's own directory."""
+    monkeypatch.setattr("flotilla.fleet.gone.stopped_sessions", lambda **kw: [])
+
+    def no_respawn(*args, **kwargs):
+        raise AssertionError("a test reached the real `claude respawn`")
+    monkeypatch.setattr("flotilla.fleet.revive.RESPAWN", no_respawn)
+
+
+@pytest.fixture(autouse=True)
 def the_caller_is_a_person_in_a_terminal(monkeypatch):
     """Answering a permission question and recording onboarding answers ask who calls (security review F2-F12).
     A test is a person at a terminal in an interactive session unless it says otherwise; no test asks the census."""

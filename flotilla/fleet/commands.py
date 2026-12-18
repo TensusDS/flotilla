@@ -35,9 +35,28 @@ def census_for(ledger, base=None):
 
     def ask():
         sessions = (base or census)()
-        listed = {item.name for item in sessions}
-        missing = {row.owner for row in retire.post_rows(ledger) if row.owner and row.owner not in listed}
-        return sessions + census_module.held_at_start(missing) if missing else sessions
+        seats = {row.owner: row for row in retire.post_rows(ledger) if row.owner}
+        roots: list = []
+
+        def ours(item) -> bool:
+            """The session is this project's seat of its name: its recorded session, or one working in the
+            repository - the census is machine-wide, and another project's seat may carry the same name."""
+            from flotilla.ledger import project
+            row = seats.get(item.name)
+            if row is None:
+                return False
+            if row.session_id and item.session_id == row.session_id:
+                return True
+            if not item.cwd:
+                return True   # a census entry with no directory cannot be placed: by its name, as before
+            if not roots:
+                roots.extend(project.roots(ledger.root, run=ledger.run))
+            return project._inside(item.cwd, roots)
+        listed = {item.name for item in sessions if item.name in seats and ours(item)}
+        missing = set(seats) - listed
+        if not missing:
+            return sessions
+        return sessions + [item for item in census_module.held_at_start(missing) if ours(item)]
     return ask
 
 
@@ -498,6 +517,9 @@ def _fleet(ledger, args) -> int:
     except CensusUnavailable as err:
         sessions = None
         print(f"census: unknown ({err}); liveness is not asserted")
+    from flotilla.watch import keepalive
+    for note in keepalive.settings(ledger.profile).notes:   # once per view, as a floor's fallback is said
+        print(f"note: {note}")
     view = retire.fleet_view(ledger, sessions)
     limited = _limits_now()
     leaders = _leaders(ledger, sessions, {item["name"] for item in view}) if sessions is not None else []
@@ -505,12 +527,15 @@ def _fleet(ledger, args) -> int:
         print(line)
     if not view and not leaders:
         print("no post rows: nobody was spawned, or everyone was retired")
+    from flotilla.fleet import gone
+    why_gone = gone.explainer(ledger)   # asked only for a seat that is not running
     for item in view:
         if item["stranger"]:
             stop = f"; `claude stop {item['short_id']}` stops it" if item["short_id"] else ""
             print(f"{item['name']}  {strangers.label(item['stranger'], item.get('started', ''))}{stop}")
             continue
-        live = live_text(item, limited.get(item.get("session_id") or ""))
+        live = live_text(item, limited.get(item.get("session_id") or ""),
+                         gone=why_gone(item["name"]) if item["live"] is False else "")
         if item.get("held_on") is not None:
             live = "has not started: " + spawn.held_note(SimpleNamespace(**item), item["name"])
         dirty = {None: ", its state unknown", 0: ""}.get(item["dirty"], f", {item['dirty']} uncommitted")
@@ -545,15 +570,16 @@ def _limited(ledger, profile: dict, counts: dict, sessions, *, model: str = "") 
     return limits.for_raise(paths.state_dir(), sessions, families, _dt.datetime.now(_dt.timezone.utc))
 
 
-def live_text(item: dict, limit=None) -> str:
+def live_text(item: dict, limit=None, gone: str = "") -> str:
     """How a seat of `flotilla fleet` is: alive with the census's state, or stopped on a usage limit its hook
-    recorded (fleet model design 5.6) - alive too, and answering nothing until the limit lifts."""
+    recorded (fleet model design 5.6) - alive too, and answering nothing until the limit lifts; or not running, with
+    why when the Claude Code daemon's log says (`gone`, seat keep-alive design part 2)."""
     from flotilla.fleet import limits
     attach = f"claude attach {item['short_id']}" if item["short_id"] else "no id in the census"
     if item["live"] and limit is not None and item.get("state") != "working":   # working: its limit lifted
         return f"{limits.label(limit)}, {attach}"
     return {True: f"alive ({item['state'] or 'no state'}), {attach}",
-            False: "not running", None: "liveness unknown"}[item["live"]]
+            False: f"not running: {gone}" if gone else "not running", None: "liveness unknown"}[item["live"]]
 
 
 def _limits_now() -> dict:
@@ -633,6 +659,23 @@ def _retire(ledger, args) -> int:
     return 0
 
 
+def _revive(ledger, args) -> int:
+    """Bring back a seat Claude Code's daemon retired, with its context (seat keep-alive design, part 3)."""
+    from flotilla.fleet import gone
+    from flotilla.fleet import revive as reviving
+    try:
+        me = calling_session(census())
+    except CensusUnavailable:
+        me = None
+    caller_post = retire._post_name(ledger, me.name) if me is not None and me.name else None
+    ok, lines = reviving.revive(ledger, args.name, census=census_for(ledger), look=census,
+                                stopped=lambda: gone.stopped_sessions(),
+                                places=lambda: gone.places_of(ledger), caller_post=caller_post)
+    for line in lines:
+        print(line)
+    return 0 if ok else 1
+
+
 def _helper(ledger, args) -> int:
     from flotilla.fleet import helpers
     from flotilla.ledger.actor import resolve_actor
@@ -657,7 +700,8 @@ def _helper(ledger, args) -> int:
 def run_fleet_command(args) -> int:
     try:
         ledger = open_ledger(Path(args.root))
-        return {"spawn": _spawn, "fleet": _fleet, "retire": _retire, "helper": _helper}[args.command](ledger, args)
+        return {"spawn": _spawn, "fleet": _fleet, "retire": _retire, "revive": _revive,
+                "helper": _helper}[args.command](ledger, args)
     except (MoveRefused, PostError, CensusUnavailable, launch.LaunchError, config.ConfigError,
             repo.NotARepository, StorageCorrupt) as err:
         print(f"refused: {err}")

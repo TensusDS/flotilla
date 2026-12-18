@@ -29,6 +29,7 @@ class Context:
     rows: dict = field(default_factory=dict)
     project: list | None = None   # the sessions of this project; None: not narrowed, every session counts
     disk_usage: object = None     # how the disk is asked (shutil.disk_usage when None)
+    gone_why: object = None       # why a gone seat is gone (`flotilla.fleet.gone`); a command's, never a hook's
 
     @property
     def live(self) -> set[str] | None:
@@ -87,7 +88,8 @@ class Context:
             post_of=self.post_of, former_of=self.post_or_former, breaks=breaks,
             asking={asked.session for asked in questions},
             claimers={post.name for post in (self.ledger.posts or {}).values() if "claim" in post.may},
-            census={session.name for session in self.sessions if session.name}, limited=self.limited())
+            census={session.name for session in self.sessions if session.name}, limited=self.limited(),
+            gone_why=self.gone_why)
         import datetime as _dt
         from flotilla.core import paths as _paths
         from flotilla.rig import surface
@@ -163,7 +165,9 @@ def _with_held(sessions: list, rows: dict, timeout: float) -> list:
 
 def gather(root, session_id: str, *, census=None, open_ledger=None, parent_of=None,
            start_pid: int | None = None, census_timeout: float = HOOK_CHECK_TIMEOUT,
-           held_seats: bool = False) -> Context:
+           held_seats: bool = False, gone_reasons: bool = False) -> Context:
+    """`gone_reasons`: say why a gone seat is gone, from Claude Code's stopped sessions and its daemon's log - a
+    command's view only: a hook does not pay the extra `claude agents --json --all` inside its time budget."""
     from flotilla.core.census import CensusUnavailable, read_census
     ctx = Context(root=Path(root), session_id=session_id or "")
     try:
@@ -183,5 +187,9 @@ def gather(root, session_id: str, *, census=None, open_ledger=None, parent_of=No
         ctx.sessions = _with_held(ctx.sessions, ctx.rows, census_timeout)
     if ctx.sessions is not None and ctx.ledger is not None:
         from flotilla.ledger import project
-        ctx.project = project.members(ctx.sessions, ctx.rows, project.roots(ctx.ledger.root))
+        roots = project.roots(ctx.ledger.root)
+        ctx.project = project.members(ctx.sessions, ctx.rows, roots)
+        if gone_reasons:
+            from flotilla.fleet import gone
+            ctx.gone_why = gone.explainer(ctx.ledger)   # where the project works: asked only when needed
     return ctx

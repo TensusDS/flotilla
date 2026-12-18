@@ -264,9 +264,19 @@ def test_an_interactive_session_is_never_blocked(tmp_path):
     assert call("stop", tmp_path, context(tmp_path, me=me, rows_=HANDED), payload=IDLE) == ""
 
 
+def only_the_keep_alive(said):
+    """The Stop guard let the stop through: what is left is the keep-alive's own ask for a seat with open work and
+    nothing scheduled (tests/test_keepalive.py), never the guard's."""
+    if not said:
+        return True
+    reason = json.loads(said)["reason"]
+    return reason.startswith("flotilla keep-alive:") and "work wait" not in reason
+
+
 def test_a_recorded_wait_lets_it_stop(tmp_path):
     waiting = rows(row(state="handed", reader="review session 1", waiting_on="the person", note="asked"))
-    assert call("stop", tmp_path, context(tmp_path, me=sess("review session 1"), rows_=waiting), payload=IDLE) == ""
+    said = call("stop", tmp_path, context(tmp_path, me=sess("review session 1"), rows_=waiting), payload=IDLE)
+    assert only_the_keep_alive(said)
 
 
 def test_census_down_never_blocks(tmp_path):
@@ -276,7 +286,7 @@ def test_census_down_never_blocks(tmp_path):
 def test_the_stop_guard_can_be_turned_off(tmp_path):
     off = {**PR, "watch": {"stop_guard": False}}
     ctx = context(tmp_path, me=sess("review session 1"), rows_=HANDED, profile=off)
-    assert call("stop", tmp_path, ctx, payload=IDLE) == ""
+    assert only_the_keep_alive(call("stop", tmp_path, ctx, payload=IDLE))
 
 
 def test_a_second_stop_is_recorded_not_blocked(tmp_path):
@@ -303,7 +313,7 @@ def test_a_post_that_may_not_wait_is_not_blocked(tmp_path):
     ctx = context(tmp_path, me=sess("helper 1"), rows_=rows(row(owner="helper 1")))
     ctx.ledger.posts["helper"] = Post("helper", "helper {n}", frozenset({"claim", "hand"}), False, 1,
                                       tmp_path / "helper.md", "")
-    assert call("stop", tmp_path, ctx, payload=IDLE) == ""
+    assert only_the_keep_alive(call("stop", tmp_path, ctx, payload=IDLE))
 
 
 def test_the_permission_hook_answers_a_background_session_with_no_orchestrator(tmp_path):

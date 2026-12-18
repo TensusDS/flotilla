@@ -38,6 +38,7 @@ The CLI is `${CLAUDE_PLUGIN_ROOT}/bin/flotilla`. Every command takes `--help`.
     flotilla fleet down            retire every seat but your own
     flotilla fleet clean [--yes]   remove trees holding nothing of their own, branches that landed (plan without --yes)
     flotilla retire "<name>"       stop one session, release its post
+    flotilla revive "<name>"       bring back a seat Claude Code's daemon retired, with its context
 
 **Updates**
 
@@ -213,6 +214,15 @@ not asked about again.
    the hook still tells you the session was compacted. If you hold a post, run `flotilla status` to find your
    branches, then `flotilla work show <branch>` for each one.
 
+8. **Seats that wait are kept alive.** Claude Code's daemon retires a background session that stood idle for
+   hours, and its context goes with it. A seat with open work holds one scheduled task that keeps the daemon away
+   (`CronCreate`, prompt starting `flotilla keep-alive:`): the Stop hook names the call, and asks for `CronDelete`
+   once the work is done. Set it in the profile under `[watch]`: `keep_alive = "work"` (the default, or `true`)
+   or `"off"` (or `false`), and `keep_alive_hours = N` to have a seat retired about N hours after its last real
+   turn (0, the default, sets no limit): its last task fires 8 hours before that, and the daemon's own idle clock
+   retires it. A limit of 8 hours or less has no effect beyond the daemon's own. A value that cannot be read falls
+   back to the default, and `flotilla fleet` says so.
+
 ## Troubleshooting
 
 | what you see | why | what to do |
@@ -251,6 +261,7 @@ not asked about again.
 | the onboarding branch's push or `gh pr create` is refused before publishing | until origin's trunk carries a profile, the guards judge by the tree's own profile | `flotilla onboard publish` runs the receipt; for a pull request, `flotilla receipt run --purpose push` in that tree first. Where you authorize merges, merge the onboarding's pull request yourself: no session can, since your approval cannot be asked until the profile is on trunk |
 | a pull request opened before onboarding cannot be merged: not approved | it has no ledger row, and you authorize merges; `offledger` covers landed work only | merge it yourself with `!`, or a builder claims the branch (`flotilla work claim <branch>`) and it goes through the ledger |
 | a retired session is alive again | a message to a stopped background session resumes it | `claude stop <id>`; address letters to the live holder of a post |
+| `flotilla fleet` says a seat is `not running: retired by the Claude Code daemon ...` | the daemon retired it after it stood idle with nothing scheduled, or for low memory | `flotilla revive "<name>"` brings it back with its context; it runs no turn until you (or the orchestrator) send it a letter saying what to resume |
 | the hooks say nothing | `python3` on PATH is older than 3.11, or the project is not onboarded | `/flotilla:doctor` |
 | `could not tell who calls` / census errors | `claude agents --json` did not answer | wait and retry; `/flotilla:doctor` checks the census |
 

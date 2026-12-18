@@ -279,6 +279,10 @@ def build_parser() -> argparse.ArgumentParser:
     retire_ = sub.add_parser("retire", help="stop a session and release its post; its work stays")
     retire_.add_argument("name")
     retire_.add_argument("--root", default=".")
+    revive_ = sub.add_parser("revive", help="bring back a seat Claude Code's daemon retired, with its context "
+                                            "(`claude respawn`)")
+    revive_.add_argument("name")
+    revive_.add_argument("--root", default=".")
     fleet_ = sub.add_parser("fleet", help="the fleet's sessions, their trees and their work; `down` retires them")
     fleet_.add_argument("action", nargs="?", choices=["down", "clean", "size", "model"],
                         help="down: retire every seat but your own; clean: remove trees and branches whose work is "
@@ -489,7 +493,7 @@ def _dispatch(args) -> int:
     if args.command in ("work", "tree", "receipt", "events", "status", "brief", "metrics"):
         from flotilla.ledger.commands import run_ledger_command
         return run_ledger_command(args)
-    if args.command in ("spawn", "retire", "fleet", "helper"):
+    if args.command in ("spawn", "retire", "revive", "fleet", "helper"):
         from flotilla.fleet.commands import run_fleet_command
         return run_fleet_command(args)
     if args.command == "lane":

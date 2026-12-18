@@ -27,8 +27,9 @@ LIMITED, ALL_LIMITED = "limited", "all-limited"
 IDLE_SEAT_MINUTES = 60
 PILE_MOVES = 3   # this many moves of one seat nobody waits on, while a peer of its post holds none
 SEATS = "seats"
-SEATS_HINT = ("`flotilla spawn --fill` raises them again (dry run first, and the person's yes); `flotilla fleet` lists "
-              "them, `flotilla fleet down` stands the fleet down")
+SEATS_HINT = ("`flotilla revive \"<name>\"` brings back one that Claude Code's daemon retired, with its context; "
+              "`flotilla spawn --fill` raises them again (dry run first, and the person's yes); `flotilla fleet` lists "
+              "them and says why each is gone, `flotilla fleet down` stands the fleet down")
 THE_PERSON = "the person"
 
 
@@ -98,8 +99,10 @@ def owed_items(found) -> list[Item]:
 
 
 def fleet(rows: dict, profile: dict, sessions, *, post_of, former_of=None, breaks=(), asking=(), claimers=frozenset(),
-          now: dt.datetime | None = None, census: set[str] | None = None, limited: dict | None = None) -> list[Item]:
-    """`limited` is the usage limit each live session stopped on, by name (`flotilla.fleet.limits.of_sessions`)."""
+          now: dt.datetime | None = None, census: set[str] | None = None, limited: dict | None = None,
+          gone_why=None) -> list[Item]:
+    """`limited` is the usage limit each live session stopped on, by name (`flotilla.fleet.limits.of_sessions`);
+    `gone_why` says why a gone session is gone (`views.deviations`)."""
     outside = strangers.in_seat_trees(sessions, rows, post_of)   # in a seat's tree, holding no post (H7)
     by_name = {session.name: session for session in sessions if session.name}
     for session, _ in outside:
@@ -107,7 +110,8 @@ def fleet(rows: dict, profile: dict, sessions, *, post_of, former_of=None, break
     live = set(by_name)
     limited = {name: found for name, found in (limited or {}).items() if name in live}
     everyone = census if census is not None else live   # waits are asked of the whole census, not the project
-    found_all = views.deviations(rows, profile, live, post_of=post_of, former_of=former_of, census=everyone)
+    found_all = views.deviations(rows, profile, live, post_of=post_of, former_of=former_of, census=everyone,
+                                 gone_why=gone_why, explain_empty=False)   # empty seats: one line of names below
     items = [Item(DEVIATION, found["branch"], f"{found['kind']}: {found['why']}", since_of(rows, found["branch"]),
                   who=found["kind"])
              for found in found_all if found["kind"] != "seat_empty"]

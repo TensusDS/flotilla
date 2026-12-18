@@ -33,6 +33,7 @@ import os
 from pathlib import Path
 
 MACHINE_PROMPTS = ("<cross-session-message", "<task-notification", "<agent-message")
+KEEP_ALIVE = "flotilla keep-alive:"   # `flotilla.watch.keepalive.MARKER`; a test keeps the two equal
 AWAY = dt.timedelta(hours=1)
 #: How a person's own prompt is recorded (transcripts on the build machine, 2026-11-03: 2217 queued - typed while the
 #: model worked -, 1123 typed, 35 suggestion_accepted, every one turnOrigin human; security review of e8be5f5, M1).
@@ -40,8 +41,9 @@ PERSONS_SOURCES = ("typed", "queued", "suggestion_accepted")
 
 
 def persons_prompt(prompt) -> bool:
-    """Whether a prompt can be the person's: not a peer's message or a task's notification (measured, above)."""
-    return not (isinstance(prompt, str) and prompt.lstrip().startswith(MACHINE_PROMPTS))
+    """Whether a prompt can be the person's: not a peer's message, a task's notification (measured, above), or
+    flotilla's keep-alive task firing (`flotilla.watch.keepalive`)."""
+    return not (isinstance(prompt, str) and prompt.lstrip().startswith(MACHINE_PROMPTS + (KEEP_ALIVE,)))
 
 
 def _path(state_dir, repo_key: str) -> Path:

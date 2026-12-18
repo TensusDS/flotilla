@@ -132,6 +132,8 @@ def run_hook(event: str, stdin, out=sys.stdout, *, gather=None, now: dt.datetime
         _limit(event, payload, now)
         if event == "stop-failure":
             return 0
+    if event == "prompt":   # the same: the keep-alive's window counts from the last real turn
+        _turn(payload, now)
 
     try:
         if gather is None:
@@ -500,6 +502,9 @@ def _fleet_key(item) -> str:
 
 
 def _prompt(ctx, payload, out, now) -> int:
+    from flotilla.watch import keepalive
+    if keepalive.is_marker_prompt(payload.get("prompt")):
+        return 0   # the keep-alive task's own firing: its turn stays empty, with nothing to act on
     from flotilla.core import paths
     from flotilla.core.storage import LocalLogStore
     from flotilla.fleet import lead
@@ -649,12 +654,40 @@ def _stop(ctx, payload, out, now) -> int:
         except Exception:  # noqa: BLE001 - a record that cannot be settled counts nothing, and stops nothing
             pass
     verdict = guard.stop_verdict(ctx, payload, cli=str(CLI))
-    if verdict.block:
-        print(json.dumps({"decision": "block", "reason": verdict.reason}), file=out)
+    kept = _keep_alive(ctx, payload, now)
+    reasons = ([verdict.reason] if verdict.block else []) + ([kept] if kept else [])
+    if reasons:   # one block carries both: the guard's move and the keep-alive's call
+        print(json.dumps({"decision": "block", "reason": "\n\n".join(reasons)}), file=out)
     elif verdict.breaks:
         fleet.record_break(ctx.ledger.state_dir, ctx.ledger.repo_key, ctx.me.name, verdict.breaks,
                            at=now_iso(now))
     return 0
+
+
+def _keep_alive(ctx, payload, now) -> str:
+    """The keep-alive's call for this stop (seat keep-alive design, part 1), or "": one that cannot be worked out
+    asks for nothing and never costs the guard its block."""
+    try:
+        from flotilla.core import paths
+        from flotilla.watch import keepalive
+        return keepalive.ask(ctx, payload, now,
+                             last_turn=lambda: keepalive.last_turn(paths.state_dir(), ctx.session_id))
+    except Exception as err:  # noqa: BLE001 - a hint to the seat, never a reason to lose the stop's other answer
+        print(f"flotilla: the keep-alive could not decide and asks for nothing: {err}", file=sys.stderr)
+        return ""
+
+
+def _turn(payload: dict, now: dt.datetime | None) -> None:
+    """Record the start of a real turn for the session; a turn the keep-alive task's own firing started is not one."""
+    try:
+        from flotilla.core import paths
+        from flotilla.watch import keepalive
+        if keepalive.is_marker_prompt(payload.get("prompt")):
+            return
+        keepalive.record_turn(paths.state_dir(), str(payload.get("session_id") or ""),
+                              now or dt.datetime.now(dt.timezone.utc))
+    except Exception as err:  # noqa: BLE001 - a record that cannot be kept costs the prompt nothing
+        print(f"flotilla: the start of this turn could not be recorded: {err}", file=sys.stderr)
 
 
 def _limit(event: str, payload: dict, now: dt.datetime | None) -> None:

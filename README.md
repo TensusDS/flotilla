@@ -71,10 +71,10 @@ fleet.
 **Pin a release** instead, to choose when you move: name a tag on the first line (the tags are listed in
 [CHANGELOG.md](CHANGELOG.md)):
 
-    claude plugin marketplace add TensusDS/flotilla#v0.34.1 --scope project
+    claude plugin marketplace add TensusDS/flotilla#v0.35.0 --scope project
     claude plugin install flotilla@flotilla --scope project
 
-That writes `"ref": "v0.34.1"` into the project's settings and installs that release; `claude plugin update` stays on
+That writes `"ref": "v0.35.0"` into the project's settings and installs that release; `claude plugin update` stays on
 it. A machine keeps one marketplace of a name for all its projects, so give the projects on one machine the same
 channel or pin; `/flotilla:doctor` names a pin the machine does not follow. And a tag can be moved on GitHub, so a pin
 chooses when you move, not who can change what the tag names.
@@ -437,6 +437,47 @@ Claude Code's own message. With no reset in it, the mark lasts as long as the wi
 for a session limit, a week for a weekly or a model's limit); a limit the message does not name only warns, and with
 no reset either it is forgotten after an hour - mostly a burst of rate-limited requests, after which the seat is just
 quiet.
+
+**A seat that waits is kept alive.** Claude Code's daemon retires a background session after it has stood idle
+for hours (eight, in the daemon logs seen so far), and a seat spends most of its life waiting - for a letter, a
+reader, you. A retired seat loses its context, and a letter sent to it goes unread. So while a seat has open work -
+a row it owns, reads or holds the move on, or whose wait names it, waits included; for the orchestrator, any open row or a question waiting
+on you - it holds one scheduled task of Claude Code's (`CronCreate`, kept in the session's memory), which keeps the
+daemon away and costs nothing until it fires, six days on (measured: a seat holding a task due six days ahead
+was kept past the daemon's 8 hours). flotilla's Stop hook names the exact call for the seat
+to make, and asks it to delete the task (`CronDelete`) once its work is done, so an idle seat with nothing to do may
+still be retired. When the task fires, the seat ends that turn at once and the hook asks for the next one. A seat
+that holds a scheduled task of its own is asked for nothing: any pending task keeps the daemon away. It is set in
+the profile:
+
+```toml
+[watch]
+keep_alive = "work"        # "work" (default): while the seat has open work or waits on you; "off": never
+keep_alive_hours = 0       # 0 (default): no time limit; N: retired about N hours after its last real turn
+```
+
+`"off"` (or `false`) asks for nothing and leaves a task already there alone; `true` means `"work"`. With a limit,
+the seat is retired about N hours after its last real turn: the last task fires 8 hours before that, and the
+daemon's own idle clock, which starts again after the firing, retires it. A limit of 8 hours or less has no effect
+beyond the daemon's own: no task is asked for. A limit set while a keep-alive task is already pending replaces that
+task when it fires later than the limit allows. A limit above 30 days (720 hours, as long as flotilla keeps a turn's
+record) reads as 30 days. A value flotilla cannot read falls back to the default, and `flotilla fleet` says so.
+
+**A seat that is gone says why.** Where `flotilla fleet`, `flotilla status` and `flotilla watch --once` say a seat
+is not running, they add what Claude Code's daemon did to it, when its log says: `not running: retired by the Claude
+Code daemon after 8 h idle at 07:09 UTC`, or `stopped by the Claude Code daemon for low memory`. flotilla finds the
+seat's last session in `claude agents --json --all` and reads the end of Claude Code's `daemon.log` for its last
+`bg retire` line; it writes nothing there. Without such a line it says what it said before.
+
+**A retired seat comes back with its context.** `flotilla revive "<seat>"` - the orchestrator's move, and yours -
+finds the seat's last stopped session in this project and runs `claude respawn` on it: the same session, name and
+context. It waits up to a minute for the census to list that same session alive, and says so or says what it saw.
+A revived seat runs no turn until it gets a message, so the orchestrator sends it a letter saying what to resume;
+if the seat has open work, that turn also sets its keep-alive. It refuses a seat that is running, a name no post of
+the fleet matches, a seat that holds no post (never raised, or retired on purpose with `flotilla retire` or `fleet
+down`), and a seat with no stopped session in this project or whose tree is gone - raise a new one then
+(`flotilla spawn --fill`) and hand its work over (`flotilla work adopt`). A seat of another project with the same
+name does not count. The orchestrator revives a gone seat before it does either.
 
 **A model lent to one task.** Ask the orchestrator for a session on another model - a stronger one for a hard
 problem - and it raises one new seat on it: `flotilla spawn <post> --model <name> --for <task> --task "<brief>"`,
@@ -830,7 +871,8 @@ seen. The pre-push hook covers pushes; nothing covers `gh api` calls that merge 
 Before you start, know plainly:
 
 - **Sessions keep running** after you close the terminal you raised them from; they stop when you retire them or
-  stand the fleet down. A message sent to a retired background session wakes it again.
+  stand the fleet down, or when Claude Code's daemon retires one that stood idle for hours - a seat with open work
+  holds a scheduled task that keeps it from that. A message sent to a retired background session wakes it again.
 - **There is no usage cap in flotilla.** A fleet spends until you stand it down; watch your plan's usage.
 - **`auto` mode means unattended commands run as you**, decided by Claude Code's classifier, in your project and with
   your credentials. Start with `ask` until you have seen what the fleet does.
@@ -841,7 +883,9 @@ So nothing comes as a surprise:
 
 - **Hooks.** At session start and before each prompt it prints a few lines: who the session is and whose move it
   holds. Before each Bash command it runs the guards, which may refuse the command. When a background session tries to
-  stop while it holds a move and records no wait, it is asked once to move or record the wait. A background session
+  stop while it holds a move and records no wait, it is asked once to move or record the wait. A background seat
+  with open work and nothing scheduled is asked, at the same stop, to schedule flotilla's keep-alive task, and to
+  delete it once its work is done ([The posts](#the-posts)). A background session
   other than the orchestrator that tries to ask you a question (`AskUserQuestion`) is refused and told to send it to
   the orchestrator, since nobody is attached to answer it. In `ask` mode a background session's permission request
   goes to the orchestrator; it is refused when nobody answers in nine minutes, at once when no orchestrator is alive,

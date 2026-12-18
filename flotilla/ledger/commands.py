@@ -604,11 +604,13 @@ def _status(ledger: core.Ledger, args) -> int:
         ran = f" (last run: {strip_ansi(row.last_run)})" if row.last_run else ""
         stuck = f" ({limited[row.id]})" if row.id in limited else ""
         print(f"  {row.id} {row.branch}: {row.state} -> {mover}{stuck}{wait}{held}{ran}")
+    from flotilla.fleet import gone
     from flotilla.posts import post_or_former
     for title, items in (("deviations", views.deviations(rows, ledger.profile, live,
                                                          finished=lambda row: _finished(ledger, row),
                                                          post_of=lambda name: _strict_post(ledger, name),
-                                                         former_of=lambda name: post_or_former(ledger.posts, name))),
+                                                         former_of=lambda name: post_or_former(ledger.posts, name),
+                                                         gone_why=gone.explainer(ledger))),
                          ("findings", findings.findings(ledger, rows))):
         print(f"{title}:" if items else f"{title}: none")
         for item in items:

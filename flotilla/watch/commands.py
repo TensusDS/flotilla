@@ -33,8 +33,9 @@ def run_watch_command(args, *, gather=None, now: dt.datetime | None = None, slee
         return 2
     if gather is None:
         from flotilla.watch import context
+        # why a seat is gone is said in a single look, not on each poll of a `--wait`
         gather = lambda root, sid: context.gather(root, sid, census_timeout=context.COMMAND_CENSUS_TIMEOUT,  # noqa: E731
-                                                  held_seats=True)
+                                                  held_seats=True, gone_reasons=not wait)
     from flotilla.watch import render
     ctx = gather(root, "")
     problems = _problems(ctx)
