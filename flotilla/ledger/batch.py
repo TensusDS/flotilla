@@ -26,8 +26,9 @@ VALUE = r"v?(?P<value>[0-9][0-9A-Za-z.+-]*)"
 VERSION_LINE = re.compile(r'[ \t]*(?:"version"|version)[ \t]*[=:][ \t]*(?P<q>["\'])' + VALUE + r"(?P=q)[ \t]*,?[ \t]*",
                           re.ASCII)
 BARE_VERSION = re.compile(r"[ \t]*" + VALUE + r"[ \t]*", re.ASCII)
-# Any line that names a version key, however written: a file of no format read here may hold exactly one.
-ANY_VERSION_KEY = re.compile(r"""^[ \t]*["']?version["']?[ \t]*[=:]""", re.IGNORECASE | re.MULTILINE)
+# A version key anywhere, however written (also mid-line, as in a flow-style mapping): a file of no format read
+# here may hold exactly one.
+ANY_VERSION_KEY = re.compile(r"""(?<![A-Za-z0-9_])["']?version["']?[ \t]*[=:]""", re.IGNORECASE)
 HUNK = re.compile(r"@@ -(?P<a>[0-9]+)(?:,(?P<b>[0-9]+))? \+(?P<c>[0-9]+)(?:,(?P<d>[0-9]+))? @@(?: .*)?", re.ASCII)
 NO_NEWLINE = "\\ No newline at end of file"
 # The header lines a version file's own diff may carry before its first hunk: the paths, and the blob line of a
@@ -42,7 +43,7 @@ SHOW_RELEASE = ("show", "--format=", "-U0", "--inter-hunk-context=0", "--diff-al
 TOML_VERSIONS = (("version",), ("project", "version"), ("tool", "poetry", "version"), ("package", "version"),
                  ("workspace", "package", "version"))
 TOML_NAMES = (("project", "name"), ("tool", "poetry", "name"), ("package", "name"))
-TOML_LOCKS = frozenset({"uv.lock", "Cargo.lock", "poetry.lock"})
+TOML_LOCKS = frozenset({"uv.lock", "Cargo.lock"})
 
 
 def _git(ledger, *args: str) -> str | None:
@@ -230,6 +231,8 @@ def _only_the_project(ledger, sha: str, path: str, paths: set[str]) -> bool:
     if before is None or after is None:
         return False
     name = path.rsplit("/", 1)[-1]
+    if name == "poetry.lock":
+        return False  # it never lists the project itself, so no change to it is the project's version moving
     try:
         if name.endswith(".json"):
             places = [("version",)] + ([("packages", "", "version")] if name == "package-lock.json" else [])
@@ -250,6 +253,8 @@ def _only_the_project(ledger, sha: str, path: str, paths: set[str]) -> bool:
             return _equal_but(tomllib.loads(before), tomllib.loads(after), TOML_VERSIONS)
     except (ValueError, RecursionError):  # json and tomllib raise ValueError subclasses on a malformed file
         return False
+    if "\r" in before.replace("\r\n", ""):
+        return False  # a lone carriage return is a line break to some readers and not to this count
     if name == "VERSION":
         return len([line for line in before.split("\n") if line.strip()]) == 1
     return len(ANY_VERSION_KEY.findall(before)) == 1

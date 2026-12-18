@@ -210,9 +210,26 @@ def test_other_plain_releases_still_count(tmp_path, files, before, after, setup)
     # a version line moved from the project's table into a dependency's
     (["Cargo.toml"], {"Cargo.toml": b'[package]\nname = "a"\nversion = "0.1.0"\n[dependencies.serde]\npath = "s"\n'},
      {"Cargo.toml": b'[package]\nname = "a"\n[dependencies.serde]\npath = "s"\nversion = "0.2.0"\n'}, None),
-    # a file of no format read whole, with a second version key
+    # a file of no format read whole, with a second version key: on its own line, mid-line, or behind a lone
+    # carriage return some readers take for a line break
     (["version.env"], {"version.env": b'version="0.1.0"\nVERSION="0.1.0"\n'},
      {"version.env": b'version="0.2.0"\nVERSION="0.1.0"\n'}, None),
+    (["release.yaml"], {"release.yaml": b'{name: app, version: "9.9.9"}\ntool:\n  version: "0.1.0"\n'},
+     {"release.yaml": b'{name: app, version: "9.9.9"}\ntool:\n  version: "0.2.0"\n'}, None),
+    (["release.yaml"], {"release.yaml": b'name: app\rversion: "9.9.9"\ntool:\n  version: "0.1.0"\n'},
+     {"release.yaml": b'name: app\rversion: "9.9.9"\ntool:\n  version: "0.2.0"\n'}, None),
+    # a VERSION file of more than one line
+    (["VERSION"], {"VERSION": b"0.1.0\n0.1.0\n"}, {"VERSION": b"0.2.0\n0.1.0\n"}, None),
+    # a lock whose project the commit's version files do not name, or one that never lists the project
+    (["VERSION"], {"VERSION": b"0.1.0\n", "uv.lock": uv(b"1.2.3")},
+     {"VERSION": b"0.2.0\n", "uv.lock": uv(b"1.2.3", own=b"0.2.0")}, None),
+    (["pyproject.toml"], {"pyproject.toml": PYPROJECT,
+                          "poetry.lock": b'[[package]]\nname = "app"\nversion = "0.1.0"\n'},
+     {"pyproject.toml": PYPROJECT.replace(b'"0.1.0"', b'"0.2.0"'),
+      "poetry.lock": b'[[package]]\nname = "app"\nversion = "0.2.0"\n'}, None),
+    # a JSON version file that is not an object
+    (["package.json"], {"package.json": b'[\n  {\n    "version": "0.1.0"\n  }\n]\n'},
+     {"package.json": b'[\n  {\n    "version": "0.2.0"\n  }\n]\n'}, None),
 ])
 def test_a_version_change_that_carries_anything_else_is_not_a_release(tmp_path, files, before, after, setup):
     verdict, sha = released(tmp_path, files, before, after, setup)
