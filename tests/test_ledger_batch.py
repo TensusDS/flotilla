@@ -298,11 +298,15 @@ def test_a_file_name_no_codec_reads_is_a_verdict_not_a_crash(tmp_path):
 
 def test_a_json_version_file_too_deep_to_parse_is_not_a_release(tmp_path, monkeypatch):
     # json's own limit depends on the Python version and the stack size, so the parse is made to hit it
+    parsed = []
+
     def too_deep(text):
+        parsed.append(text)
         raise RecursionError("maximum recursion depth exceeded")
     monkeypatch.setattr(batch, "_json", too_deep)
     verdict, sha = released(tmp_path, ["package.json"], {"package.json": b'{\n  "version": "0.1.0"\n}\n'},
                             {"package.json": b'{\n  "version": "0.2.0"\n}\n'})
+    assert parsed, "the diff was refused before the file was parsed, so this tests nothing"
     assert verdict == [sha]
 
 
