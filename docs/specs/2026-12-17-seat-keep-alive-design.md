@@ -86,7 +86,7 @@ At each Stop of such a seat, the hook reads `session_crons`:
    named.
 3. Otherwise nothing.
 
-**The fire time.** `HORIZON` is a constant of 6 days (one place to change it after the far probe reports).
+**The fire time.** `HORIZON` is a constant of 6 days (measured to keep a seat; one place to change it).
 `DAEMON_IDLE` is the daemon's idle threshold, 8 hours as measured on 2.1.350. A fired task is itself a turn, and
 the daemon's idle clock starts again after it (review of a056ca0).
 
