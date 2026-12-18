@@ -54,6 +54,36 @@ def test_a_version_bump_is_a_release_and_anything_more_is_not(world):
     assert batch.unaccounted(ledger, ledger.rows(), "main") == [sneaky]
 
 
+@pytest.mark.parametrize("before, after", [
+    ('version = "0.1.0"\n', 'version = "0.2.0"\n++extra = 1\n'),      # an added line git shows as "+++extra"
+    ('version = "0.1.0"\n--flag = 1\n', 'version = "0.2.0"\n'),       # a removed line git shows as "---flag"
+    ('version = "0.1.0"\n', 'version = "0.2.0"\n--- x\n'),             # an added line that looks like a file header
+])
+def test_a_content_line_that_looks_like_a_diff_header_is_still_read(world, before, after):
+    root, ledger = world
+    write(root, "pyproject.toml", before)
+    commit(root, "add pyproject")
+    git(root, "push", "-q", "origin", "main")
+    write(root, "pyproject.toml", after)
+    sneaky = commit(root, "release 0.2.0")
+    assert batch.unaccounted(ledger, ledger.rows(), "main") == [sneaky]
+
+
+def test_forced_colour_in_the_persons_git_config_does_not_hide_a_change(world):
+    root, ledger = world
+    git(root, "config", "color.ui", "always")
+    git(root, "config", "color.diff", "always")
+    write(root, "pyproject.toml", '[project]\nname = "app"\nversion = "0.1.0"\n')
+    commit(root, "add pyproject")
+    git(root, "push", "-q", "origin", "main")
+    write(root, "pyproject.toml", '[project]\nname = "app"\nversion = "0.2.0"\n')
+    commit(root, "release 0.2.0")
+    assert batch.unaccounted(ledger, ledger.rows(), "main") == []
+    write(root, "pyproject.toml", '[project]\nname = "app2"\nversion = "0.3.0"\n')
+    sneaky = commit(root, "release 0.3.0")
+    assert batch.unaccounted(ledger, ledger.rows(), "main") == [sneaky]
+
+
 def test_a_squash_of_reviewed_work_is_recognised_by_content(world):
     root, ledger = world
     drive(root, ledger, "feat/x")

@@ -111,12 +111,21 @@ def is_release(ledger, sha: str) -> bool:
         return False
     for path in paths:
         body = _git(ledger, "show", "--format=", "-U0", "--ignore-submodules=none", "--no-ext-diff", "--no-textconv",
-                    sha, "--", path)
+                    "--no-color", sha, "--", path)
         if body is None:
             return False
         bare = path.rsplit("/", 1)[-1] == "VERSION"
+        # A "+++"/"---" line is a file header only before the first hunk of its "diff " section; inside a hunk it
+        # is a changed content line ("++x" added shows as "+++x"), and is read like any other.
+        header = False
         for line in body.splitlines():
-            if not line or line.startswith(DIFF_NOISE):
+            if line.startswith("diff "):
+                header = True
+                continue
+            if line.startswith("@@"):
+                header = False
+                continue
+            if not line or (header and line.startswith(DIFF_NOISE)):
                 continue
             if line[0] in "+-" and not (BARE_VERSION if bare else VERSION_LINE).match(line[1:]):
                 return False
