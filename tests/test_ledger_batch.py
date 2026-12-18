@@ -119,7 +119,6 @@ def test_a_plain_version_bump_is_still_a_release(tmp_path, files, before, after)
 
 
 PACKAGE = b'{\n  "name": "app",\n  "version": "0.1.0",\n  "dependencies": {\n    "left": "^1.0.0"\n  }\n}\n'
-DEEP = b"[" * 100000 + b"]" * 100000
 PYPROJECT = b'[project]\nname = "app"\nversion = "0.1.0"\n'
 
 
@@ -254,9 +253,7 @@ def test_other_plain_releases_still_count(tmp_path, files, before, after, setup)
     # a JSON key written twice: a reader keeping the first sees a move a last-key parse does not
     (["package.json"], {"package.json": b'{\n  "version": "0.1.0",\n  "name": "a",\n  "version": "0.1.0"\n}\n'},
      {"package.json": b'{\n  "version": "0.2.0",\n  "name": "a",\n  "version": "0.1.0"\n}\n'}, None),
-    # a JSON file nested too deep to parse, and one with bytes no codec reads in a line the diff does not show
-    (["package.json"], {"package.json": b'{\n  "version": "0.1.0",\n  "x": ' + DEEP + b"\n}\n"},
-     {"package.json": b'{\n  "version": "0.2.0",\n  "x": ' + DEEP + b"\n}\n"}, None),
+    # a JSON file with bytes no codec reads in a line the diff does not show
     (["package.json"], {"package.json": b'{\n  "version": "0.1.0",\n  "x": "\xff"\n}\n'},
      {"package.json": b'{\n  "version": "0.2.0",\n  "x": "\xff"\n}\n'}, None),
 ])
@@ -283,8 +280,29 @@ def test_a_symlinked_version_file_pointed_elsewhere_is_not_a_release(tmp_path):
 
 def test_a_file_name_no_codec_reads_is_a_verdict_not_a_crash(tmp_path):
     import os
-    verdict, sha = released(tmp_path, ["VERSION"], {"VERSION": b"0.1.0\n"},
-                            {"VERSION": b"0.2.0\n", os.fsdecode(b"x\xff.txt"): b"anything\n"})
+    root = repo_with_origin(tmp_path)
+    ledger = make_ledger(root, tmp_path / "state", profile={**DIRECT, "release": {"version_files": ["VERSION"]}})
+    (root / "VERSION").write_bytes(b"0.1.0\n")
+    git(root, "add", "VERSION")
+    commit(root, "before")
+    git(root, "push", "-q", "origin", "main")
+    (root / "VERSION").write_bytes(b"0.2.0\n")
+    git(root, "add", "VERSION")
+    # through the index, not the disk: macOS's file system refuses such a name, yet a fetched commit can carry it
+    blob = subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=root, input=b"anything\n",
+                          capture_output=True, check=True).stdout.decode("ascii").strip()
+    git(root, "update-index", "--add", "--cacheinfo", "100644," + blob + "," + os.fsdecode(b"x\xff.txt"))
+    sneaky = commit(root, "release")
+    assert batch.unaccounted(ledger, ledger.rows(), "main") == [sneaky]
+
+
+def test_a_json_version_file_too_deep_to_parse_is_not_a_release(tmp_path, monkeypatch):
+    # json's own limit depends on the Python version and the stack size, so the parse is made to hit it
+    def too_deep(text):
+        raise RecursionError("maximum recursion depth exceeded")
+    monkeypatch.setattr(batch, "_json", too_deep)
+    verdict, sha = released(tmp_path, ["package.json"], {"package.json": b'{\n  "version": "0.1.0"\n}\n'},
+                            {"package.json": b'{\n  "version": "0.2.0"\n}\n'})
     assert verdict == [sha]
 
 
