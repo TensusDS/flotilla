@@ -155,8 +155,8 @@ CARGO_LOCK = b'[[package]]\nname = "a"\nversion = "0.1.0"\n\n[[package]]\nname =
      lambda root: git(root, "config", "diff.interHunkContext", "10")),
     (["pyproject.toml"], {"pyproject.toml": PYPROJECT, "uv.lock": uv(b"1.2.3")},
      {"pyproject.toml": PYPROJECT.replace(b'"0.1.0"', b'"0.2.0"'), "uv.lock": uv(b"1.2.3", own=b"0.2.0")}, None),
-    (["version.env"], {"version.env": b'NAME="app"\nversion="0.1.0"\n'},
-     {"version.env": b'NAME="app"\nversion="0.2.0"\n'}, None),
+    (["version.env"], {"version.env": b'version="0.1.0"\n'}, {"version.env": b'version="0.2.0"\n'}, None),
+    (["version.env"], {"version.env": b'version="v0.1.0"\r\n'}, {"version.env": b'version="v0.2.0"\r\n'}, None),
 ])
 def test_other_plain_releases_still_count(tmp_path, files, before, after, setup):
     assert released(tmp_path, files, before, after, setup)[0] == []
@@ -227,6 +227,12 @@ def test_other_plain_releases_still_count(tmp_path, files, before, after, setup)
      {"release.yaml": b'base: &b "9.9.9"\nversion: "0.2.0"\n'}, None),
     (["version.env"], {"version.env": b'# a\x0bVERSION="9.9.9"\nversion="0.1.0"\n'},
      {"version.env": b'# a\x0bVERSION="9.9.9"\nversion="0.2.0"\n'}, None),
+    # a file of no format read whole that is more than the version line: whatever else it holds - here a carriage
+    # return inside a comment, a line break to YAML - a line-by-line reading cannot vouch for its readers
+    (["release.yaml"], {"release.yaml": b'# note\rversion: "9.9.9"\ntool:\n  version: "0.1.0"\n'},
+     {"release.yaml": b'# note\rversion: "9.9.9"\ntool:\n  version: "0.2.0"\n'}, None),
+    (["version.env"], {"version.env": b'NAME="app"\nversion="0.1.0"\n'},
+     {"version.env": b'NAME="app"\nversion="0.2.0"\n'}, None),
     # a VERSION file of more than one line
     (["VERSION"], {"VERSION": b"0.1.0\n0.1.0\n"}, {"VERSION": b"0.2.0\n0.1.0\n"}, None),
     # a lock whose project the commit's version files do not name, or one that never lists the project

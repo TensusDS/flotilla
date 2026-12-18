@@ -20,18 +20,13 @@ from flotilla.ledger import approval, gitq
 from flotilla.ledger.model import Row, delivered
 
 REVIEWED = frozenset({"accepted", "queued", "landed", "shipped", "walked", "closed"})
-LOCK_COMPANIONS = frozenset({"uv.lock", "package-lock.json", "Cargo.lock", "poetry.lock"})
+# poetry.lock is not here: it never lists the project itself, so no change to it is the project's version moving.
+LOCK_COMPANIONS = frozenset({"uv.lock", "package-lock.json", "Cargo.lock"})
 # A version value is a version and nothing else: no quotes, spaces, shell or control characters can ride in it.
 VALUE = r"v?(?P<value>[0-9][0-9A-Za-z.+-]*)"
 VERSION_LINE = re.compile(r'[ \t]*(?:"version"|version)[ \t]*[=:][ \t]*(?P<q>["\'])' + VALUE + r"(?P=q)[ \t]*,?[ \t]*",
                           re.ASCII)
 BARE_VERSION = re.compile(r"[ \t]*" + VALUE + r"[ \t]*", re.ASCII)
-# A file of no format read whole counts only if every line is blank, a comment, or a plain `KEY = value` or
-# `key: value` pair: a bare ASCII key, a value that is a bare word or a quoted string with no escapes, `$` or
-# backquote - so no YAML flow mapping, complex key, anchor or escaped key, and no shell expansion, can hide a key -
-# and exactly one key in it is `version`, whatever its case.
-PLAIN_LINE = re.compile(r"""[ \t]*(?:#.*|(?:export[ \t]+)?(?P<key>[A-Za-z_][A-Za-z0-9_.-]*)[ \t]*[=:][ \t]*"""
-                        r"""(?:"[^"\\$`]*"|'[^'\\]*'|[A-Za-z0-9_.:/@+-]+)?[ \t]*(?:#.*)?)?""", re.ASCII)
 HUNK = re.compile(r"@@ -(?P<a>[0-9]+)(?:,(?P<b>[0-9]+))? \+(?P<c>[0-9]+)(?:,(?P<d>[0-9]+))? @@(?: .*)?", re.ASCII)
 NO_NEWLINE = "\\ No newline at end of file"
 # The header lines a version file's own diff may carry before its first hunk: the paths, and the blob line of a
@@ -130,7 +125,7 @@ def is_release(ledger, sha: str) -> bool:
     Two readings must agree. The diff, line by line: every changed line is a version line replaced in place by the
     same line with another value (`_version_move`). The files, whole: a JSON or TOML file parsed before and after
     is equal once the project's own version is set to the new value, so a dependency's version line moved beside
-    the project's is not a release; a file of any other format holds exactly one version line (`_only_the_project`).
+    the project's is not a release; a file of any other format is the version line alone (`_only_the_project`).
     """
     files = set((ledger.profile.get("release") or {}).get("version_files") or [])
     if not files:
@@ -234,8 +229,6 @@ def _only_the_project(ledger, sha: str, path: str, paths: set[str]) -> bool:
     if before is None or after is None:
         return False
     name = path.rsplit("/", 1)[-1]
-    if name == "poetry.lock":
-        return False  # it never lists the project itself, so no change to it is the project's version moving
     try:
         if name.endswith(".json"):
             places = [("version",)] + ([("packages", "", "version")] if name == "package-lock.json" else [])
@@ -256,19 +249,11 @@ def _only_the_project(ledger, sha: str, path: str, paths: set[str]) -> bool:
             return _equal_but(tomllib.loads(before), tomllib.loads(after), TOML_VERSIONS)
     except (ValueError, RecursionError):  # json and tomllib raise ValueError subclasses on a malformed file
         return False
-    if "\r" in before.replace("\r\n", ""):
-        return False  # a lone carriage return is a line break to some readers and not to this count
-    if name == "VERSION":
-        return len([line for line in before.split("\n") if line.strip()]) == 1
-    if not before.isascii() or re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", before):
-        return False
-    keys = []
-    for line in before.replace("\r\n", "\n").split("\n"):
-        plain = PLAIN_LINE.fullmatch(line)
-        if not plain:
-            return False
-        keys.append((plain["key"] or "").lower())
-    return keys.count("version") == 1
+    # A file of any other format counts only if it is the version line alone. With more lines, a reader of that
+    # format may see what a line-by-line reading does not: a second or nested key, a continuation, a comment that
+    # is not one, an escape - a race against every such reader, so it is not run.
+    line = before.removesuffix("\n").removesuffix("\r")
+    return "\n" not in line and "\r" not in line
 
 
 def _blob(ledger, revision: str, path: str) -> str | None:
