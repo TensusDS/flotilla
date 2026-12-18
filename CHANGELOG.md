@@ -3,6 +3,41 @@
 Every release is a tagged commit on GitHub. flotilla is pre-1.0: a minor version may change an interface. Why
 each change was made is in [docs/specs/2026-09-22-decisions-log.md](docs/specs/2026-09-22-decisions-log.md).
 
+## 0.35.1 - 2026-12-18
+
+A security fix. A commit on the trunk that changes only the version is a release: a direct-push project lands it
+without a reader, and in any flow it is not reported as a direct commit. That check could be fooled into passing a
+commit that carried other content.
+
+- **A release is the project's own version moving, and nothing else.** The check let through, among others:
+  - a changed line that looked like a diff header;
+  - colour or a submodule summary forced by your git config;
+  - a lock file marked binary in `.gitattributes`;
+  - a carriage return inside a line;
+  - a file name with a space;
+  - a payload inside the quoted value;
+  - a dependency's `version` moved beside the project's;
+  - a key with an unbalanced quote in a sourced shell file.
+
+  The check now reads git's output as bytes and refuses anything it cannot read. Every changed line must be a
+  version line replaced in place, with only the value changed, and the value is a version: an optional `v`, a
+  digit, then only `[0-9A-Za-z.+-]`.
+  A JSON or TOML version file is parsed before and after: it must be equal once the project's own version is
+  set to the new one. In `uv.lock` and `Cargo.lock` only the project's own entry may move; in
+  `package-lock.json`, the top level and `packages[""]`.
+- **What now waits for a reader instead of passing on its own.** Each lands once it is reviewed:
+  - a version file in any other format that holds more than the version line (a `build.gradle`, a `Chart.yaml`,
+    a multi-line `.env`);
+  - a version shared across a Cargo, npm or uv workspace, when the lock moves several members with it;
+  - a nested `version` in a JSON version file;
+  - a value that does not start with a digit (after an optional `v`), or holds anything outside `[0-9A-Za-z.+-]`;
+  - a JSON or TOML version file with a byte-order mark;
+  - a created, deleted, symlinked or mode-changed version file;
+  - any commit that touches `poetry.lock`, which never lists the project.
+
+  Defaults that onboarding proposes (`pyproject.toml`, `package.json`, a single-crate `Cargo.toml`, with their
+  locks) still count, and a TOML version written in single quotes now counts too.
+
 ## 0.35.0 - 2026-12-18
 
 Claude Code's daemon retires a background session after it has stood idle for hours; a seat waiting on a letter, a
