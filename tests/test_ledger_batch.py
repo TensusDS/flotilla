@@ -218,6 +218,15 @@ def test_other_plain_releases_still_count(tmp_path, files, before, after, setup)
      {"release.yaml": b'{name: app, version: "9.9.9"}\ntool:\n  version: "0.2.0"\n'}, None),
     (["release.yaml"], {"release.yaml": b'name: app\rversion: "9.9.9"\ntool:\n  version: "0.1.0"\n'},
      {"release.yaml": b'name: app\rversion: "9.9.9"\ntool:\n  version: "0.2.0"\n'}, None),
+    # a YAML complex key, an escaped key, an anchor, a control character: not plain lines
+    (["release.yaml"], {"release.yaml": b'? version\n: "9.9.9"\ntool:\n  version: "0.1.0"\n'},
+     {"release.yaml": b'? version\n: "9.9.9"\ntool:\n  version: "0.2.0"\n'}, None),
+    (["release.yaml"], {"release.yaml": b'"vers\\x69on": "9.9.9"\ntool:\n  version: "0.1.0"\n'},
+     {"release.yaml": b'"vers\\x69on": "9.9.9"\ntool:\n  version: "0.2.0"\n'}, None),
+    (["release.yaml"], {"release.yaml": b'base: &b "9.9.9"\nversion: "0.1.0"\n'},
+     {"release.yaml": b'base: &b "9.9.9"\nversion: "0.2.0"\n'}, None),
+    (["version.env"], {"version.env": b'# a\x0bVERSION="9.9.9"\nversion="0.1.0"\n'},
+     {"version.env": b'# a\x0bVERSION="9.9.9"\nversion="0.2.0"\n'}, None),
     # a VERSION file of more than one line
     (["VERSION"], {"VERSION": b"0.1.0\n0.1.0\n"}, {"VERSION": b"0.2.0\n0.1.0\n"}, None),
     # a lock whose project the commit's version files do not name, or one that never lists the project

@@ -26,9 +26,12 @@ VALUE = r"v?(?P<value>[0-9][0-9A-Za-z.+-]*)"
 VERSION_LINE = re.compile(r'[ \t]*(?:"version"|version)[ \t]*[=:][ \t]*(?P<q>["\'])' + VALUE + r"(?P=q)[ \t]*,?[ \t]*",
                           re.ASCII)
 BARE_VERSION = re.compile(r"[ \t]*" + VALUE + r"[ \t]*", re.ASCII)
-# A version key anywhere, however written (also mid-line, as in a flow-style mapping): a file of no format read
-# here may hold exactly one.
-ANY_VERSION_KEY = re.compile(r"""(?<![A-Za-z0-9_])["']?version["']?[ \t]*[=:]""", re.IGNORECASE)
+# A file of no format read whole counts only if every line is blank, a comment, or a plain `KEY = value` or
+# `key: value` pair: a bare ASCII key, a value that is a bare word or a quoted string with no escapes, `$` or
+# backquote - so no YAML flow mapping, complex key, anchor or escaped key, and no shell expansion, can hide a key -
+# and exactly one key in it is `version`, whatever its case.
+PLAIN_LINE = re.compile(r"""[ \t]*(?:#.*|(?:export[ \t]+)?(?P<key>[A-Za-z_][A-Za-z0-9_.-]*)[ \t]*[=:][ \t]*"""
+                        r"""(?:"[^"\\$`]*"|'[^'\\]*'|[A-Za-z0-9_.:/@+-]+)?[ \t]*(?:#.*)?)?""", re.ASCII)
 HUNK = re.compile(r"@@ -(?P<a>[0-9]+)(?:,(?P<b>[0-9]+))? \+(?P<c>[0-9]+)(?:,(?P<d>[0-9]+))? @@(?: .*)?", re.ASCII)
 NO_NEWLINE = "\\ No newline at end of file"
 # The header lines a version file's own diff may carry before its first hunk: the paths, and the blob line of a
@@ -257,7 +260,15 @@ def _only_the_project(ledger, sha: str, path: str, paths: set[str]) -> bool:
         return False  # a lone carriage return is a line break to some readers and not to this count
     if name == "VERSION":
         return len([line for line in before.split("\n") if line.strip()]) == 1
-    return len(ANY_VERSION_KEY.findall(before)) == 1
+    if not before.isascii() or re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", before):
+        return False
+    keys = []
+    for line in before.replace("\r\n", "\n").split("\n"):
+        plain = PLAIN_LINE.fullmatch(line)
+        if not plain:
+            return False
+        keys.append((plain["key"] or "").lower())
+    return keys.count("version") == 1
 
 
 def _blob(ledger, revision: str, path: str) -> str | None:
