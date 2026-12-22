@@ -196,6 +196,28 @@ def session_models(state: Path, session_id: str) -> list[str]:
     return [word] if word else []
 
 
+def keep_restart(state: Path, repo: str, version: str, left: list[str], *, now: dt.datetime) -> None:
+    """The seats the person's yes to a restart onto Claude Code `version` still covers (model version design, part
+    4); none left ends the record."""
+    with _edit(state) as data:
+        mine = _table(_table(data, "repos"), repo)
+        if left:
+            mine["restart"] = {"version": version, "left": sorted(left), "at": now.isoformat(timespec="seconds")}
+        else:
+            mine.pop("restart", None)
+
+
+def restart_left(state: Path, repo: str) -> dict:
+    """`{"version": ..., "left": [names]}` while a yes still covers seats, else {}."""
+    repos = _load(state).get("repos")
+    mine = repos.get(repo) if isinstance(repos, dict) else None
+    found = mine.get("restart") if isinstance(mine, dict) else None
+    if not isinstance(found, dict) or not isinstance(found.get("version"), str) \
+            or not isinstance(found.get("left"), list):
+        return {}
+    return {"version": found["version"], "left": [name for name in found["left"] if isinstance(name, str)]}
+
+
 def _visible(text: str) -> str:
     from flotilla.core.text import visible
     return visible(text)

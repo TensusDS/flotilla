@@ -1,4 +1,4 @@
-"""`flotilla spawn`, `flotilla retire` and `flotilla fleet`."""
+"""`flotilla spawn`, `flotilla retire`, `flotilla revive`, `flotilla restart` and `flotilla fleet`."""
 
 from __future__ import annotations
 
@@ -701,6 +701,40 @@ def _revive(ledger, args) -> int:
     return 0 if ok else 1
 
 
+def _restart(ledger, args) -> int:
+    """Move the seats an update left behind over to the installed Claude Code (model version design, part 3)."""
+    from flotilla.fleet import gone, version
+    from flotilla.fleet import restart as restarting
+    if bool(args.name) == bool(args.fleet):
+        raise MoveRefused("`flotilla restart` takes a seat's name, or --fleet for every seat on an older Claude Code")
+    try:
+        me = calling_session(census())
+    except CensusUnavailable as err:
+        raise MoveRefused(f"whether a seat is free cannot be told: the census could not be asked ({err})") from err
+    restarting.may(retire._post_name(ledger, me.name) if me is not None and me.name else None)
+    acts = bool(args.name or args.yes)
+    if acts and me is None and os.environ.get("CLAUDECODE"):
+        raise MoveRefused("cannot tell which session runs this, and restarting it would cut its own turn; nothing was "
+                          "restarted: run it from a terminal")
+    installed = version.installed()
+    if not installed:
+        raise MoveRefused("`claude --version` did not say which version is installed, so no seat can be told to be on "
+                          "an older one")
+    places, seats = gone.places_of(ledger), census_for(ledger)
+
+    def look():
+        return restarting.look(ledger, seats(), installed=installed, places=places, me=me)
+
+    def say(line: str) -> None:   # at once: a pass takes seconds per seat, and may be cut short
+        print(line, flush=True)
+    if not acts:
+        print("\n".join(restarting.listing(look())))
+        return 0
+    if args.name:
+        return 0 if restarting.one(ledger, args.name, look_again=look, census=census, say=say) else 1
+    return 0 if restarting.fleet(ledger, look_again=look, census=census, say=say) else 1
+
+
 def _helper(ledger, args) -> int:
     from flotilla.fleet import helpers
     from flotilla.ledger.actor import resolve_actor
@@ -725,7 +759,7 @@ def _helper(ledger, args) -> int:
 def run_fleet_command(args) -> int:
     try:
         ledger = open_ledger(Path(args.root))
-        return {"spawn": _spawn, "fleet": _fleet, "retire": _retire, "revive": _revive,
+        return {"spawn": _spawn, "fleet": _fleet, "retire": _retire, "revive": _revive, "restart": _restart,
                 "helper": _helper}[args.command](ledger, args)
     except (MoveRefused, PostError, CensusUnavailable, launch.LaunchError, config.ConfigError,
             repo.NotARepository, StorageCorrupt) as err:

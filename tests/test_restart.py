@@ -1,0 +1,541 @@
+"""`flotilla restart` (model version design, part 3): who is free, what a pass does and in what order, what stops it."""
+
+import dataclasses
+import datetime as dt
+import io
+import subprocess
+from contextlib import redirect_stdout
+from types import SimpleNamespace
+
+import pytest
+
+from flotilla.core import paths
+from flotilla.core.census import CensusUnavailable, Session
+from flotilla.fleet import gone, override
+from flotilla.fleet import restart as restarting
+from flotilla.ledger.errors import MoveRefused
+from flotilla.watch import fired
+
+NOW = dt.datetime(2026, 12, 22, 12, 0, tzinfo=dt.timezone.utc)
+OLD, NEW = "2.1.353", "2.1.354"
+RAISED = {"move": "reserve", "evidence": {"model": "opus"}}
+
+
+class World:
+    """A project of seats, each idle on the old Claude Code after a turn that ended; `claude respawn` gives a seat a
+    new process. `done` holds what happened, in order."""
+
+    def __init__(self, tmp_path, *names):
+        from watchkit import posts
+        self.root = tmp_path / "app"
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.live, self.found, self.done, self.comes_back, self.code = [], {}, [], set(), 0
+        self.before_look = None
+        self.ledger = SimpleNamespace(posts=posts(tmp_path), root=self.root, rows=lambda: self.found, repo_key="app",
+                                      state_dir=tmp_path / "ledger-state", profile={})
+        for number, name in enumerate(names, 1):
+            self.seat(name, number)
+
+    def seat(self, name, number, *, on=OLD, model="claude-opus-5-5", kind="background"):
+        from watchkit import row
+        sid = f"sid-{number}"
+        if kind == "background":
+            self.found[f"r{number}"] = row(id=f"r{number}", branch=f"fleet/{number}", owner=name, state="reserved",
+                                           session_id=sid, history=[RAISED])
+        self.live.append(Session(name=name, session_id=sid, kind=kind, pid=100 + number, short_id=f"short{number}",
+                                 status="idle", state="working", cwd=str(self.root), started_at_ms=1))
+        self.comes_back.add(f"short{number}")
+        override.record_session(paths.state_dir(), sid, by="stop", now=NOW, model=model, version=on, tasks=False)
+        self.trace(sid, "prompt", "2026-12-22T11:00:00+00:00")
+        self.trace(sid, "stop", "2026-12-22T11:05:00+00:00")
+        return self
+
+    def trace(self, sid, event, at):
+        fired.record(paths.state_dir(), sid, event, root=self.root, at=at)
+
+    def change(self, sid, **fields):
+        self.live = [dataclasses.replace(item, **fields) if item.session_id == sid else item for item in self.live]
+
+    def census(self):
+        self.done.append("census")
+        return list(self.live)
+
+    def look(self, me=None, installed=NEW):
+        self.done.append("look")
+        if self.before_look:
+            self.before_look(self.done.count("look"))
+        return restarting.look(self.ledger, self.live, installed=installed, me=me,
+                               places=gone.Places(roots=(self.root,), ids={"main session 1": {"sid-1"}}))
+
+    def run(self, cmd, **kwargs):
+        assert cmd[:2] == ["claude", "respawn"], cmd
+        self.done.append(f"respawn {cmd[2]}")
+        if cmd[2] in self.comes_back:
+            self.live = [dataclasses.replace(item, pid=item.pid + 1000) if item.short_id == cmd[2] else item
+                         for item in self.live]
+        return subprocess.CompletedProcess(cmd, self.code, "", "no such job")
+
+    def respawned(self):
+        return [what.split()[1] for what in self.done if what.startswith("respawn")]
+
+    def left(self):
+        return override.restart_left(paths.state_dir(), "app")
+
+    def fleet(self, me=None):
+        return self._call(restarting.fleet, me=me)
+
+    def one(self, name, me=None):
+        return self._call(restarting.one, name, me=me)
+
+    def _call(self, move, *args, me=None):
+        said, clock = [], iter(range(0, 10_000, 2))
+        ok = move(self.ledger, *args, look_again=lambda: self.look(me), census=self.census, say=said.append,
+                  run=self.run, sleep=lambda seconds: self.done.append("sleep"), clock=lambda: next(clock))
+        return ok, "\n".join(said)
+
+
+ONE = "main session 1"
+
+
+def why(world, name=ONE):
+    return world.look().seat(name).why
+
+
+def test_an_idle_seat_whose_turn_ended_is_free_whatever_rows_it_holds(tmp_path):
+    from watchkit import row
+    world = World(tmp_path, ONE)
+    world.found["r9"] = row(id="r9", owner=ONE, state="fixing")
+    assert why(world) == ()
+
+
+def book_lane(who="main session 1", project="app", state="held"):
+    from flotilla.core.storage import LocalLogStore
+    from flotilla.lane import book
+    LocalLogStore(paths.state_dir() / "lane").append(book.KEY, {
+        "at": NOW.isoformat(), "booking": "b1", "state": state, "who": who, "project": project, "note": "tests"})
+
+
+def ask_permission(world, session="main session 1", sid="sid-1"):
+    import os
+    from flotilla.broker import queue
+    queue.ask(world.ledger.state_dir, "app", session=session, session_id=sid, tool="Bash", tool_input={},
+              suggestions=[], wait=600, pid=os.getpid())
+
+
+def record(sid="sid-1", **fields):
+    override.record_session(paths.state_dir(), sid, by="stop", now=NOW, **fields)
+
+
+BUSY = {
+    "in a turn": (lambda w: w.change("sid-1", status="busy"), "works in a turn"),
+    "at a prompt": (lambda w: w.change("sid-1", status="waiting"), "waits for an answer at a prompt"),
+    "held at start": (lambda w: w.change("sid-1", status=None, pid=None, held_on="Trust this folder?"),
+                      "holds it at start on a question"),
+    "a turn that did not end": (lambda w: w.trace("sid-1", "prompt", "2026-12-22T11:06:00+00:00"),
+                                "its last turn is not recorded as ended"),
+    "background tasks": (lambda w: record(tasks=True), "it runs background tasks"),
+    "holds the lane": (lambda w: book_lane(), "it holds the lane (b1)"),
+    "waits for the lane": (lambda w: book_lane(state="waiting"), "it waits for the lane (b1)"),
+    "holds the lane from no repository": (lambda w: book_lane(project=""), "it holds the lane (b1)"),
+    "a permission question": (lambda w: ask_permission(w), "a permission question of its waits"),
+    "a permission question under an older name": (lambda w: ask_permission(w, session="old name"),
+                                                  "a permission question of its waits"),
+    "a permission question by name alone": (lambda w: ask_permission(w, sid=""), "a permission question of its waits"),
+    # what cannot be told
+    "no status": (lambda w: w.change("sid-1", status=None), "the census does not say it is idle (no status)"),
+    "an unknown status": (lambda w: w.change("sid-1", status="compacting"), "does not say it is idle (compacting)"),
+    "no process": (lambda w: w.change("sid-1", pid=None), "the census does not name its process"),
+    "no turn's end recorded": (lambda w: (fired._dir(paths.state_dir(), "sid-1") / "stop.at").unlink(),
+                               "no end of a turn of its is recorded"),
+    "a prompt in the second its turn ended": (lambda w: w.trace("sid-1", "prompt", "2026-12-22T11:05:00+00:00"),
+                                              "its last turn is not recorded as ended"),
+    "tasks not recorded": (lambda w: record(tasks=None), "whether it runs background tasks was not recorded"),
+    "a stop that could not be recorded": (
+        lambda w: w.trace("sid-1", "stop-unrecorded", "2026-12-22T11:05:00+00:00"),
+        "whether it runs background tasks was not recorded"),
+}
+
+
+@pytest.mark.parametrize("make, said", BUSY.values(), ids=BUSY)
+def test_each_reason_alone_makes_a_seat_busy(tmp_path, make, said):
+    world = World(tmp_path, ONE)
+    make(world)
+    found = why(world)
+    assert len(found) == 1 and said in found[0]
+    ok, out = world.fleet()
+    assert ok and world.respawned() == [] and f"left {ONE}: {found[0]}" in out
+
+
+def test_another_live_session_of_its_name_makes_it_busy(tmp_path):
+    world = World(tmp_path, ONE)
+    world.live.append(dataclasses.replace(world.live[0], session_id="sid-9", short_id="short9", pid=9))
+    assert why(world) == ("2 live sessions of this project carry its name",)
+
+
+def test_a_lane_and_a_queue_that_cannot_be_read_make_it_busy(tmp_path, monkeypatch):
+    from flotilla.broker import queue
+    from flotilla.lane import procs
+    world = World(tmp_path, ONE)
+
+    def unreadable(*args, **kwargs):
+        raise OSError("no")
+    with monkeypatch.context() as patched:
+        patched.setattr(procs.ProcessTable, "for_machine", unreadable)
+        assert why(world) == ("the lane could not be read",)
+    with monkeypatch.context() as patched:
+        patched.setattr(queue, "live", unreadable)
+        assert why(world) == ("its permission questions could not be read",)
+
+
+@pytest.mark.parametrize("make", [
+    lambda w: book_lane(who="main session 2"),
+    lambda w: book_lane(project="another"),   # a seat of the same name in another project
+    lambda w: book_lane(state="released"),
+    lambda w: ask_permission(w, session="main session 2", sid="sid-2"),
+    lambda w: w.trace("sid-1", "stop-unrecorded", "2026-12-22T10:00:00+00:00"),   # a later stop was recorded
+], ids=["another seat's booking", "another project's", "released", "another seat's question", "an earlier stop"])
+def test_what_is_not_its_own_leaves_it_free(tmp_path, make):
+    world = World(tmp_path, ONE)
+    make(world)
+    assert why(world) == ()
+
+
+def test_a_booking_whose_process_is_gone_holds_nobody(tmp_path):
+    from flotilla.core.storage import LocalLogStore
+    from flotilla.lane import book
+    world = World(tmp_path, ONE)
+    LocalLogStore(paths.state_dir() / "lane").append(book.KEY, {
+        "at": NOW.isoformat(), "booking": "b1", "state": "held", "who": ONE, "project": "app", "pid": 2 ** 22 + 7,
+        "mark": "gone"})
+    assert why(world) == ()
+
+
+def test_only_older_seats_of_this_project_are_looked_at(tmp_path):
+    world = World(tmp_path, ONE)
+    world.seat("main session 2", 2, on=NEW, model="claude-opus-5-6")
+    world.seat("main session 3", 3)
+    record("sid-3", version="")
+    world.seat("main session 4", 4)
+    world.live = [item for item in world.live if item.session_id != "sid-4"]   # not running
+    world.live.insert(0, dataclasses.replace(world.live[0], session_id="sid-5", short_id="short5", cwd="/elsewhere"))
+    found = world.look()
+    assert [(seat.name, seat.session.session_id, seat.gives) for seat in found.older] == [
+        (ONE, "sid-1", "claude-opus-5-6")]
+    assert found.current == ["main session 2"] and found.unknown == ["main session 3"]
+
+
+def test_the_list_changes_nothing_and_says_who_is_free_who_is_busy_and_the_cost(tmp_path):
+    world = World(tmp_path, ONE, "main session 2")
+    world.seat("orchestrator 1", 3, kind="interactive")
+    world.change("sid-2", status="busy")
+    lines = restarting.listing(world.look())
+    assert lines[0] == "Claude Code 2.1.354 is installed; 2 seat(s) run on an older one:"
+    assert lines[1] == f"  free  {ONE}  model opus (claude-opus-5-5), Claude Code 2.1.353"
+    assert lines[2] == ("  busy  main session 2  model opus (claude-opus-5-5), Claude Code 2.1.353\n"
+                        "        it works in a turn")
+    assert lines[3].startswith("  orchestrator 1  Claude Code 2.1.353: an interactive session, never restarted")
+    assert "reads its context uncached" in lines[4] and "nothing was changed" in lines[5]
+    assert world.respawned() == [] and world.left() == {}
+
+
+def test_the_free_seats_are_restarted_one_after_another_each_checked_and_awaited(tmp_path):
+    world = World(tmp_path, ONE, "main session 2", "main session 3")
+    world.change("sid-2", status="busy")
+    ok, out = world.fleet()
+    assert ok and world.done == ["look",
+                                 "look", "respawn short1", "census",
+                                 "look",
+                                 "look", "respawn short3", "census"]
+    assert f"restarted {ONE} (short1): it runs on Claude Code 2.1.354 now" in out
+    assert "left main session 2: it works in a turn" in out and "covers the seat(s) left (main session 2)" in out
+    assert world.left() == {"version": NEW, "left": ["main session 2"]}
+
+
+def test_a_restarted_seat_is_not_older_any_more_and_its_model_is_not_known(tmp_path):
+    """It runs no turn until it is sent a message, so no Stop tells its new version."""
+    world = World(tmp_path, ONE)
+    world.fleet()
+    assert world.look().older == [] and world.look().current == [ONE]
+    assert override.session_models(paths.state_dir(), "sid-1") == []
+
+
+def test_the_word_of_its_own_start_hook_stands(tmp_path):
+    """The seat came back on another version than `claude --version` named: its hook read it, the restart guesses."""
+    world = World(tmp_path, ONE)
+    bare = world.run
+
+    def run(cmd, **kwargs):
+        world.trace("sid-1", "session-start", dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"))
+        record(version="2.1.352")
+        return bare(cmd, **kwargs)
+    world.run = run
+    world.fleet()
+    assert override.sessions(paths.state_dir())["sid-1"]["version"] == "2.1.352"
+
+
+def test_a_seat_that_became_busy_since_the_list_is_left(tmp_path):
+    world = World(tmp_path, ONE, "main session 2")
+
+    def turn_starts(looks):
+        if looks == 3:   # the first seat is restarted; the second was free when the pass began
+            world.change("sid-2", status="busy")
+    world.before_look = turn_starts
+    ok, out = world.fleet()
+    assert ok and world.respawned() == ["short1"] and "left main session 2: it works in a turn" in out
+    assert world.left()["left"] == ["main session 2"]
+
+
+def test_a_seat_gone_since_the_list_is_neither_restarted_nor_left(tmp_path):
+    world = World(tmp_path, ONE, "main session 2")
+
+    def retired(looks):
+        if looks == 3:
+            world.live = world.live[:1]
+    world.before_look = retired
+    ok, out = world.fleet()
+    assert ok and world.respawned() == ["short1"] and world.left() == {}
+    assert "main session 2: no longer a running seat on an older Claude Code" in out
+
+
+def test_a_census_lost_in_the_pass_leaves_the_seat(tmp_path):
+    world = World(tmp_path, ONE, "main session 2")
+
+    def lost(looks):
+        if looks == 2:
+            raise CensusUnavailable("no answer")
+    world.before_look = lost
+    ok, out = world.fleet()
+    assert ok and world.respawned() == ["short2"] and f"left {ONE}: the census could not be asked (no answer)" in out
+    assert world.left()["left"] == [ONE]
+
+
+@pytest.mark.parametrize("breaks, said", [
+    (lambda w: w.comes_back.discard("short1"), "after 60 s the census shows no new process of it: it still lists the "
+                                               "old process"),
+    (lambda w: setattr(w, "code", 1), "`claude respawn short1` exited 1: no such job"),
+], ids=["not back", "respawn failed"])
+def test_a_seat_that_does_not_come_back_stops_the_pass_and_ends_the_yes(tmp_path, breaks, said):
+    world = World(tmp_path, ONE, "main session 2", "main session 3")
+    breaks(world)
+    ok, out = world.fleet()
+    assert not ok and world.respawned() == ["short1"]
+    assert f"stopped at {ONE}: " in out and said in out
+    assert "Not touched: main session 2, main session 3." in out and "ask again" in out
+    assert world.left() == {}
+    assert override.sessions(paths.state_dir())["sid-1"]["version"] == OLD
+
+
+def test_a_pass_cut_short_keeps_the_yes_for_the_seats_it_did_not_reach(tmp_path):
+    """The command was killed while it waited (a tool call's timeout): the yes covered the whole update."""
+    world = World(tmp_path, ONE, "main session 2")
+
+    def killed(looks):
+        if looks == 3:
+            raise KeyboardInterrupt
+    world.before_look = killed
+    with pytest.raises(KeyboardInterrupt):
+        world.fleet()
+    assert world.left()["left"] == ["main session 2"]
+
+
+def test_the_session_that_runs_the_command_and_interactive_ones_are_never_restarted(tmp_path):
+    world = World(tmp_path, "orchestrator 1", "main session 2")
+    world.seat("main session 3", 3, kind="interactive")
+    me = world.live[0]
+    ok, out = world.fleet(me=me)
+    assert ok and world.respawned() == ["short2"]
+    assert "left orchestrator 1: it runs this command" in out
+    assert "main session 3  Claude Code 2.1.353: an interactive session" in out
+    assert world.left() == {}   # no later pass of its own could take it either
+    with pytest.raises(MoveRefused, match="it runs this command"):
+        world.one("orchestrator 1", me=me)
+    with pytest.raises(MoveRefused, match="an interactive session, never restarted"):
+        world.one("main session 3", me=me)
+    assert world.respawned() == ["short2"]
+
+
+def test_an_interactive_session_in_a_seats_place_is_not_the_seat(tmp_path):
+    world = World(tmp_path, ONE)
+    world.change("sid-1", kind="interactive")
+    assert world.look().older == [] and world.look().persons == [(ONE, OLD)]
+
+
+def test_nothing_older_says_so_and_ends_the_yes(tmp_path):
+    world = World(tmp_path)
+    world.seat(ONE, 1, on=NEW)
+    override.keep_restart(paths.state_dir(), "app", NEW, [ONE], now=NOW)
+    ok, out = world.fleet()
+    assert ok and out.startswith("nothing to restart: no seat runs on a Claude Code older than the installed 2.1.354")
+    assert "`claude update` is the person's to run" in out and world.left() == {} and world.respawned() == []
+    assert restarting.listing(world.look())[0].startswith("nothing to restart")
+
+
+def test_one_seat_is_restarted_under_the_same_check(tmp_path):
+    world = World(tmp_path, ONE, "main session 2")
+    override.keep_restart(paths.state_dir(), "app", NEW, [ONE, "main session 2"], now=NOW)
+    world.change("sid-1", status="busy")
+    with pytest.raises(MoveRefused, match="is busy: it works in a turn; nothing was changed"):
+        world.one(ONE)
+    assert world.respawned() == [] and world.left()["left"] == [ONE, "main session 2"]
+    world.change("sid-1", status="idle")
+    ok, out = world.one(ONE)
+    assert ok and world.respawned() == ["short1"] and world.left()["left"] == ["main session 2"]
+    ok, out = world.one(ONE)
+    assert ok and world.respawned() == ["short1"] and out == f"nothing to restart: {ONE} runs on the installed " \
+                                                             "Claude Code 2.1.354"
+
+
+def test_one_seat_that_does_not_come_back_ends_the_yes(tmp_path):
+    world = World(tmp_path, ONE, "main session 2")
+    override.keep_restart(paths.state_dir(), "app", NEW, [ONE, "main session 2"], now=NOW)
+    world.comes_back.clear()
+    ok, out = world.one(ONE)
+    assert not ok and f"stopped at {ONE}" in out and world.left() == {}
+
+
+def test_a_seat_nothing_is_recorded_of_or_not_running_is_refused_by_name(tmp_path):
+    world = World(tmp_path, ONE)
+    record(version="")
+    with pytest.raises(MoveRefused, match="has recorded its Claude Code version yet"):
+        world.one(ONE)
+    with pytest.raises(MoveRefused, match='`flotilla revive "<name>"` brings back one that is not running'):
+        world.one("main session 7")
+    assert world.respawned() == []
+
+
+def test_a_yes_that_cannot_be_recorded_is_said_and_the_pass_goes_on(tmp_path, monkeypatch):
+    world = World(tmp_path, ONE)
+    world.change("sid-1", status="busy")
+
+    def busy(*args, **kwargs):
+        raise override.Busy("locked")
+    monkeypatch.setattr(override, "keep_restart", busy)
+    ok, out = world.fleet()
+    assert ok and "which seats the yes still covers could not be recorded (locked)" in out
+
+
+@pytest.fixture
+def machine(tmp_path, monkeypatch):
+    """The command line over a real ledger with one older seat; `claude respawn` and the census are doubles."""
+    from flotilla import cli
+    from flotilla.fleet import commands, version
+    from flotilla.fleet import revive as reviving
+    from flotilla.ledger import core
+    from flotilla.ledger.commands import open_ledger
+    from ledgerkit import actor
+    from test_fleet_cli import onboarded
+    root = onboarded(tmp_path, monkeypatch)
+    ledger = open_ledger(root)
+    core.reserve(ledger, actor(ledger, ONE), "fleet/main-1", tree=str(root))
+    world = World(tmp_path, ONE)
+    world.me = None
+    monkeypatch.delenv("CLAUDECODE", raising=False)
+    monkeypatch.setattr(commands, "census", world.census)
+    monkeypatch.setattr(commands, "calling_session", lambda sessions: world.me)
+    monkeypatch.setattr(version, "RUN", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "2.1.354 (Claude Code)",
+                                                                                      ""))
+    monkeypatch.setattr(reviving, "RESPAWN", lambda cmd, **kw: world.run(cmd, **kw))
+    monkeypatch.setattr(reviving, "SLEEP", lambda seconds: None)
+
+    def call(*args):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = cli.main(["restart", *args, "--root", str(root)])
+        return code, out.getvalue()
+    return world, call
+
+
+def caller(name, kind="background"):
+    return Session(name=name, session_id="sid-caller", kind=kind, pid=1, short_id="caller", status="busy", state=None,
+                   cwd="", started_at_ms=1)
+
+
+def test_the_cli_lists_and_with_yes_restarts(machine):
+    world, call = machine
+    code, out = call("--fleet")
+    assert code == 0 and f"free  {ONE}" in out and world.respawned() == []
+    code, out = call("--fleet", "--yes")
+    assert code == 0 and f"restarted {ONE} (short1)" in out and world.respawned() == ["short1"]
+    code, out = call("--fleet", "--yes")
+    assert code == 0 and "nothing to restart" in out and world.respawned() == ["short1"]
+
+
+def test_the_cli_restarts_one_seat_and_says_by_its_exit_code_whether_it_came_back(machine):
+    world, call = machine
+    world.code = 1
+    assert call(ONE)[0] == 1
+    world.code = 0
+    code, out = call(ONE)
+    assert code == 0 and f"restarted {ONE}" in out
+
+
+@pytest.mark.parametrize("args", [(), ("--yes",), (ONE, "--fleet")])
+def test_the_cli_takes_a_name_or_the_fleet(machine, args):
+    world, call = machine
+    code, out = call(*args)
+    assert code == 2 and "takes a seat's name, or --fleet" in out and world.done == []
+
+
+@pytest.mark.parametrize("args", [("--fleet",), ("--fleet", "--yes"), (ONE,)])
+def test_another_seat_may_not_restart_or_ask(machine, args):
+    world, call = machine
+    world.me = caller("main session 2")
+    code, out = call(*args)
+    assert code == 2 and "a main seat asks the orchestrator" in out and world.respawned() == []
+
+
+@pytest.mark.parametrize("me", [caller("orchestrator 1"), caller("", kind="interactive"), None])
+def test_the_orchestrator_and_the_person_may(machine, me):
+    world, call = machine
+    world.me = me
+    assert call("--fleet", "--yes")[0] == 0 and world.respawned() == ["short1"]
+
+
+@pytest.mark.parametrize("args", [("--fleet", "--yes"), (ONE,)])
+def test_a_claude_session_the_census_does_not_place_restarts_nothing(machine, monkeypatch, args):
+    """It might be the seat itself: restarting it would cut this command."""
+    world, call = machine
+    monkeypatch.setenv("CLAUDECODE", "1")
+    code, out = call(*args)
+    assert code == 2 and "cannot tell which session runs this" in out and world.respawned() == []
+    assert call("--fleet")[0] == 0   # the list changes nothing
+
+
+def test_without_the_census_or_the_installed_version_nothing_is_restarted(machine, monkeypatch):
+    from flotilla.fleet import commands, version
+    world, call = machine
+    with monkeypatch.context() as patched:
+        patched.setattr(version, "RUN", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, "", "broken"))
+        code, out = call("--fleet", "--yes")
+        assert code == 2 and "`claude --version` did not say which version is installed" in out
+
+    def lost():
+        raise CensusUnavailable("no answer")
+    monkeypatch.setattr(commands, "census", lost)
+    code, out = call("--fleet", "--yes")
+    assert code == 2 and "the census could not be asked (no answer)" in out and world.respawned() == []
+
+
+@pytest.mark.parametrize("line", ["{cli} restart --fleet", "{cli} restart --fleet --yes",
+                                  "{cli} restart \"app-main session 57\"", "{cli} restart --fleet --yes --root ."])
+def test_the_guards_let_the_orchestrator_run_it(tmp_path, monkeypatch, line):
+    """The person's yes is the orchestrator's to ask for, by its post: no guard stands in the way (design, builder's
+    calls) - and `--fleet` is not read as the move that names the fleet's model."""
+    from test_fleet_model_cmd import CLI, ask, project
+    root = project(tmp_path, monkeypatch)
+    assert not ask(root, line.format(cli=CLI), monkeypatch, tmp_path)
+
+
+def test_the_pass_waits_for_a_new_process_before_the_next_seat(tmp_path):
+    world = World(tmp_path, ONE, "main session 2")
+    world.comes_back.discard("short1")
+
+    def census():
+        world.done.append("census")
+        if world.done.count("census") == 3:
+            world.change("sid-1", pid=555)
+        return list(world.live)
+    world.census = census
+    ok, _ = world.fleet()
+    assert ok and world.done == ["look", "look", "respawn short1", "census", "sleep", "census", "sleep", "census",
+                                 "look", "respawn short2", "census"]

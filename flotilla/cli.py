@@ -283,6 +283,14 @@ def build_parser() -> argparse.ArgumentParser:
                                             "(`claude respawn`)")
     revive_.add_argument("name")
     revive_.add_argument("--root", default=".")
+    restart_ = sub.add_parser("restart", help="move seats left on an older Claude Code to the installed one, each with "
+                                              "its context (`claude respawn`); only a seat a restart cuts nothing of")
+    restart_.add_argument("name", nargs="?", default=None, help="one seat")
+    restart_.add_argument("--fleet", action="store_true",
+                          help="every seat on an older Claude Code: lists them as free or busy, and changes nothing")
+    restart_.add_argument("--yes", action="store_true",
+                          help="with --fleet: the person said yes - restart the free ones, leave the busy ones")
+    restart_.add_argument("--root", default=".")
     fleet_ = sub.add_parser("fleet", help="the fleet's sessions, their trees and their work; `down` retires them")
     fleet_.add_argument("action", nargs="?", choices=["down", "clean", "size", "model"],
                         help="down: retire every seat but your own; clean: remove trees and branches whose work is "
@@ -493,7 +501,7 @@ def _dispatch(args) -> int:
     if args.command in ("work", "tree", "receipt", "events", "status", "brief", "metrics"):
         from flotilla.ledger.commands import run_ledger_command
         return run_ledger_command(args)
-    if args.command in ("spawn", "retire", "revive", "fleet", "helper"):
+    if args.command in ("spawn", "retire", "revive", "restart", "fleet", "helper"):
         from flotilla.fleet.commands import run_fleet_command
         return run_fleet_command(args)
     if args.command == "lane":

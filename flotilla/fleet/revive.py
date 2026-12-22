@@ -43,10 +43,28 @@ class ReviveRefused(MoveRefused):
     """A seat cannot be revived as asked; the message says why."""
 
 
-def _same(item, found) -> bool:
+def same_session(item, found) -> bool:
     """The census entry is the found session itself: the same sessionId, or the same short id."""
     return bool((found.session_id and item.session_id == found.session_id)
                 or (found.short_id and item.short_id == found.short_id))
+
+
+def respawn(short: str, *, run=None, claude: str = "claude") -> str:
+    """Run `claude respawn <short id>`: "" when it answered well, else what went wrong."""
+    try:
+        done = (run or RESPAWN)([claude, "respawn", short], capture_output=True, text=True, timeout=RESPAWN_TIMEOUT,
+                                check=False)
+    except FileNotFoundError:
+        return f"`{claude}` is not on PATH"
+    except OSError as err:
+        return f"`{claude} respawn {short}` could not be run: {err}"
+    except subprocess.TimeoutExpired:
+        return (f"`{claude} respawn {short}` did not answer within {RESPAWN_TIMEOUT} s; `flotilla fleet` says whether "
+                "the seat came back")
+    if done.returncode != 0:
+        said = " ".join(((done.stderr or "") + " " + (done.stdout or "")).split())[:300] or "no message"
+        return f"`{claude} respawn {short}` exited {done.returncode}: {said}"
+    return ""
 
 
 def revive(ledger, name: str, *, census, stopped, places, caller_post: str | None = None, look=None,
@@ -57,7 +75,7 @@ def revive(ledger, name: str, *, census, stopped, places, caller_post: str | Non
     Claude Code lists, stopped ones too; `places` says where this project works (`gone.Places`, or a callable that
     gives it)."""
     from flotilla.fleet import gone
-    run, sleep = run or RESPAWN, sleep or SLEEP
+    sleep = sleep or SLEEP
     if caller_post and caller_post not in MAY_REVIVE:
         raise ReviveRefused(f"reviving a seat is the orchestrator's move, or the person's; a {caller_post} seat "
                             "asks the orchestrator")
@@ -87,8 +105,8 @@ def revive(ledger, name: str, *, census, stopped, places, caller_post: str | Non
     except CensusUnavailable as err:
         raise ReviveRefused(f"cannot tell whether `{name}` runs: the census could not be asked ({err})") from err
     named = gone._places(places).named_ids(name) | {row.session_id for row in seat if row.session_id}
-    itself = [item for item in listed if _same(item, found)]
-    here = [item for item in listed if not _same(item, found)
+    itself = [item for item in listed if same_session(item, found)]
+    here = [item for item in listed if not same_session(item, found)
             and ((item.name == name and gone.in_project(item, places)) or item.session_id in named)]
     if any(getattr(item, "held_on", None) is not None for item in itself + here):
         raise ReviveRefused(f"`{name}` is not stopped: Claude Code holds it at start on a question; `flotilla fleet` "
@@ -104,22 +122,13 @@ def revive(ledger, name: str, *, census, stopped, places, caller_post: str | Non
     if tree is not None and not tree.exists():
         raise ReviveRefused(f"`{name}`'s tree {tree} is gone, so its session has nowhere to resume; {NEW_SEAT}")
     short = found.short_id
-    try:
-        done = run([claude, "respawn", short], capture_output=True, text=True, timeout=RESPAWN_TIMEOUT, check=False)
-    except FileNotFoundError as err:
-        raise ReviveRefused(f"`{claude}` is not on PATH") from err
-    except OSError as err:
-        raise ReviveRefused(f"`{claude} respawn {short}` could not be run: {err}") from err
-    except subprocess.TimeoutExpired as err:
-        raise ReviveRefused(f"`{claude} respawn {short}` did not answer within {RESPAWN_TIMEOUT} s; "
-                            "`flotilla fleet` says whether the seat came back") from err
-    if done.returncode != 0:
-        said = " ".join(((done.stderr or "") + " " + (done.stdout or "")).split())[:300] or "no message"
-        raise ReviveRefused(f"`{claude} respawn {short}` exited {done.returncode}: {said}")
+    said = respawn(short, run=run, claude=claude)
+    if said:
+        raise ReviveRefused(said)
     deadline, seen = clock() + wait, ""
     while True:
         try:
-            alive = [item for item in (look or census)() if _same(item, found)]
+            alive = [item for item in (look or census)() if same_session(item, found)]
             seen = "it lists that session alive" if alive else f"it does not list session {short}"
         except CensusUnavailable as err:
             alive, seen = [], f"the census could not be asked ({err})"
