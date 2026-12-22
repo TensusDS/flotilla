@@ -27,7 +27,7 @@ def told(state, model="claude-opus-5-5", *, by="stop", sid="sid-1", now=NOW, **f
     ({"AI_AGENT": "claude-code_2-1-354_agent"}, "2.1.354"),
     ({"CLAUDE_CODE_EXECPATH": "/opt/claude/versions/2.1.354"}, "2.1.354"),
     ({"AI_AGENT": "another-agent", "CLAUDE_CODE_EXECPATH": "/opt/claude/versions/2.1.354"}, "2.1.354"),
-    ({"CLAUDE_CODE_EXECPATH": "/opt/nvm/versions/node/v22.1.0/bin/node"}, ""),
+    ({"CLAUDE_CODE_EXECPATH": "/opt/pyenv/versions/3.11.4/bin/claude"}, ""),
     ({"AI_AGENT": "claude-code"}, ""),
     ({}, ""),
 ])

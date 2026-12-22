@@ -529,6 +529,7 @@ def _fleet(ledger, args) -> int:
         print("no post rows: nobody was spawned, or everyone was retired")
     from flotilla.fleet import gone
     why_gone = gone.explainer(ledger)   # asked only for a seat that is not running
+    runs_on = _runs_on(view)
     for item in view:
         if item["stranger"]:
             stop = f"; `claude stop {item['short_id']}` stops it" if item["short_id"] else ""
@@ -542,11 +543,13 @@ def _fleet(ledger, args) -> int:
         tree = item["tree"] if item["tree_exists"] else f"{item['tree']} (missing)"
         lock = "locked" if item["locked"] else "not locked"
         work = ", ".join(f"{row.branch} ({row.state})" for row in item["work"]) or "no open work"
-        model = f"model {item.get('model') or 'unknown'}"
+        running, left_behind = runs_on(item)
+        model = f"model {item.get('model') or 'unknown'}{running}"
         if "window" in item:
             model += f", {compaction.fleet_note(item['window'])}"
         if item.get("borrowed_for"):   # fleet model design 5.3: lent for one task, closed when it is done
             model += f" (borrowed for {visible(item['borrowed_for'])})"
+        model += left_behind
         if item.get("finished"):   # `helper done`, still running on its model until retired
             work = f"finished; close it: `flotilla retire \"{item['name']}\"`"
         print(f"{item['name']}  ({item['post'] or 'no post'})  {live}, {model}\n    tree {tree}{dirty}, {lock}; {work}")
@@ -556,6 +559,28 @@ def _fleet(ledger, args) -> int:
     for line in surface.lines(_paths.state_dir(), _dt.datetime.now(_dt.timezone.utc)):
         print(line)
     return 0
+
+
+def _runs_on(view: list[dict]):
+    """For a seat of the view, two pieces of its line: the model its session told it runs on, where that says more
+    than the one it was raised on, and what an update of Claude Code left it at (model version design, part 2).
+    `claude --version` is asked once, and only when a live seat's version is known."""
+    from flotilla.fleet import override, version
+    records = override.sessions(paths.state_dir())
+    seats = [records.get(item.get("session_id") or "", {}) for item in view if item.get("live")]
+    installed = version.installed() if any(item.get("version") for item in seats) else ""
+
+    def said(item: dict) -> tuple[str, str]:
+        record, raised = records.get(item.get("session_id") or "", {}), item.get("model") or ""
+        running = record.get("model", "")
+        shown = f" ({running})" if running and running.lower() != raised.lower() else ""
+        gives = version.gives(raised, record, installed, records)
+        if gives:
+            return shown, f", behind: a restart gives {gives}"
+        if version.older(record, installed):
+            return shown, f", started on Claude Code {record['version']} ({installed} is installed)"
+        return shown, ""
+    return said
 
 
 def _limited(ledger, profile: dict, counts: dict, sessions, *, model: str = "") -> tuple[str, list[str]]:
