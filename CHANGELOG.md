@@ -3,6 +3,39 @@
 Every release is a tagged commit on GitHub. flotilla is pre-1.0: a minor version may change an interface. Why
 each change was made is in [docs/specs/2026-09-22-decisions-log.md](docs/specs/2026-09-22-decisions-log.md).
 
+## 0.36.0 - 2026-12-22
+
+Seats are launched on a model's family name (`opus`), and Claude Code decides which version that is. An update of it
+can bring a new model, but a seat learns of it only when its process starts again: a fleet ran on two versions for
+days, and `flotilla fleet` said `model opus` for every seat (issue #17).
+
+- **`flotilla fleet` shows the model each seat really runs on**, and marks a seat an update left behind:
+  `behind: a restart gives claude-opus-5-6`. While no session has shown what the new version gives, the line says
+  `started on Claude Code 2.1.353 (2.1.354 is installed)` instead.
+- **The orchestrator tells you, once per update, and asks you once.** It restarts nothing without your yes. A yes to
+  one version is not used for another. On a no it runs `flotilla restart --fleet --no`, and the watch says nothing
+  more of that version.
+- **`flotilla restart --fleet`** lists the seats on an older Claude Code as free or busy, and with what, and changes
+  nothing. With `--yes` it restarts the free ones one after another; each keeps its context, name, tree and rows. A
+  seat in a turn, with a background task, a place in the lane or a permission question waiting is left alone: your
+  yes covers it too, the watch names it once it is free, and the orchestrator restarts it then. A seat that does not
+  come back ends the pass. `flotilla restart "<seat>"` takes one seat under the same check.
+- **At your first update after this release**, seats raised earlier still run the hooks they started with, which
+  recorded none of this. The orchestrator may not be told of the update by itself: tell it that a new model is out.
+  What such a seat runs in the background only the seat can tell, so with your yes the orchestrator asks it by
+  letter, once, and restarts it with `flotilla restart "<seat>" --asked`. Where Claude Code is not its native install
+  on Linux, the version of such a seat is not known either, and the list says so.
+- An orchestrator that runs in the background cannot restart itself: it gives you the line to run from a terminal.
+- A new hook, `PostModelSwitch`. The hooks now record each session's model, its Claude Code version and whether
+  background tasks ran when its last turn ended; [PRIVACY.md](PRIVACY.md) says where that is kept.
+- `flotilla revive` records the Claude Code version a seat came back on.
+- `flotilla fleet model` says which model the orchestrator runs on, or that it is not known and how the orchestrator
+  says it.
+- **Fixed:** the note that the fleet's work runs on another model stayed after you switched back; it now ends at the
+  next prompt (issue #7).
+- The orchestrator template moves to version 36: when to ask about an update, what to do on a yes and on a no, and
+  which seats to ask by letter.
+
 ## 0.35.1 - 2026-12-18
 
 A security fix. A commit on the trunk that changes only the version is a release: a direct-push project lands it
