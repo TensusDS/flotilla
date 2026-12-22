@@ -377,6 +377,24 @@ def mute(state: Path, repo: str, what: str, *, hours: int, now: dt.datetime) -> 
     return until
 
 
+def leads(ledger, sessions, *, rows: dict | None = None, members: list | None = None) -> list:
+    """This project's live sessions of the orchestrator post. `rows` and `members` spare a hook what it already
+    read."""
+    from flotilla.ledger import project
+    from flotilla.posts import PostError, post_for_session
+
+    def leading(name: str) -> bool:
+        try:
+            found = post_for_session(ledger.posts, name)
+        except PostError:
+            return False
+        return found is not None and found.name == "orchestrator"
+    if members is None:
+        members = project.members(list(sessions or []), rows if rows is not None else ledger.rows(),
+                                  project.roots(ledger.root, run=ledger.run))
+    return [item for item in members if item.name and leading(item.name)]
+
+
 def current(ledger, sessions, *, rows: dict | None = None, members: list | None = None, env=os.environ,
             home: Path | None = None) -> Notice:
     """The notice for this project now: its default, its live leads (sessions of the orchestrator post), the models
@@ -384,8 +402,6 @@ def current(ledger, sessions, *, rows: dict | None = None, members: list | None 
     is not named (spawn asks for it then). `rows` and `members` spare a hook what it already read."""
     from flotilla.core import paths
     from flotilla.fleet import launch
-    from flotilla.ledger import project
-    from flotilla.posts import PostError, post_for_session
     post = ledger.posts.get("orchestrator")
     if post is None:
         return Notice()
@@ -395,19 +411,9 @@ def current(ledger, sessions, *, rows: dict | None = None, members: list | None 
     except launch.LaunchError:   # ModelUnnamed among them
         return Notice()
     default = str(resolved["fleet"]["model"])
-
-    def leads(name: str) -> bool:
-        try:
-            found = post_for_session(ledger.posts, name)
-        except PostError:
-            return False
-        return found is not None and found.name == "orchestrator"
-    if members is None:
-        members = project.members(list(sessions or []), rows if rows is not None else ledger.rows(),
-                                  project.roots(ledger.root, run=ledger.run))
     state = paths.state_dir()
     setting = settings_model(env, home)
     found = [check(default, lead_live=True, settings_model=setting, lead_models=session_models(state, item.session_id),
                    lead_name=item.name, lead_expected=launch.model_for(resolved, post))
-             for item in members if item.name and leads(item.name)]
+             for item in leads(ledger, sessions, rows=rows, members=members)]
     return next((notice for notice in found if notice.what), found[0] if found else Notice())

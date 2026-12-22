@@ -423,7 +423,13 @@ def _model(ledger, args) -> int:
               f"model: not named; the person names it: `{fleet_model.ANSWER}`")
         try:   # the person's line points here for the ways out (fleet model design 5.5)
             from flotilla.fleet import override
-            notice = override.current(ledger, census())
+            sessions = census()
+            notice = override.current(ledger, sessions)
+            for lead in override.leads(ledger, sessions):
+                running = override.session_models(paths.state_dir(), lead.session_id)
+                print(f"{lead.name} runs on {running[0]}" if running else
+                      f"{lead.name}: the model it runs on is not known; it says so itself: `flotilla fleet model "
+                      "--running <its model>`")
         except Exception:  # noqa: BLE001 - a reading never fails on the hint
             notice = None
         if notice is not None and notice.text:

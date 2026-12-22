@@ -180,6 +180,22 @@ def test_running_records_the_calling_sessions_model(tmp_path, monkeypatch):
     assert override.session_models(tmp_path / "state", "sid-lead") == ["fable"]
 
 
+def test_the_fleets_model_is_shown_with_what_the_orchestrator_runs_on_or_that_it_is_not_known(tmp_path, monkeypatch):
+    """Claude Code below 2.1.345 names no model at a turn's end, and a start does not always: then only the
+    orchestrator can say it, and it has to be told that it is asked."""
+    root, lead = _lead_world(tmp_path, monkeypatch)
+    seat = Session(name="app-main session 4", session_id="sid-seat", kind="background", pid=None, short_id="seat04",
+                   status="idle", state="idle", cwd=str(root), started_at_ms=None)
+    monkeypatch.setattr("flotilla.fleet.commands.census", lambda: [lead, seat])
+    code, out = run_cli("fleet", "model", "--root", str(root))
+    assert code == 0 and out.splitlines()[1:] == [
+        "app-orchestrator 1: the model it runs on is not known; it says so itself: `flotilla fleet model --running "
+        "<its model>`"]
+    override.record_session_model(tmp_path / "state", "sid-lead", "claude-opus-5-6", now=NOW)
+    code, out = run_cli("fleet", "model", "--root", str(root))
+    assert code == 0 and out.splitlines()[1:] == ["app-orchestrator 1 runs on claude-opus-5-6"]
+
+
 def test_the_mute_names_what_it_mutes_and_needs_something_to_mute(tmp_path, monkeypatch):
     root, lead = _lead_world(tmp_path, monkeypatch)
     monkeypatch.setattr("flotilla.fleet.commands.census", lambda: [lead])
