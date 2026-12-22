@@ -4,7 +4,9 @@ design, parts 1 and 2).
 What an alias (`opus`) means is fixed inside each Claude Code version: a session keeps the version it was started on
 for as long as its process lives, whatever is installed meanwhile. So a seat's version is read from its own hooks'
 environment, and the installed one from `claude --version` - which no hook calls for this: it costs a process on
-every turn of every seat.
+every turn of every seat. A seat raised by a flotilla that recorded no version keeps its old hooks for as long as it
+runs, so where nothing was recorded its process is read: with the native install its program is the version's own
+file.
 
 A seat is `older` when its version is lower than the installed one, and `behind` when, besides, a session of its
 family has answered on the installed version with a higher model. flotilla keeps no table of what an alias means where:
@@ -16,14 +18,16 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+from pathlib import Path
 
 #: `claude-code_2-1-354_harness` in a hook, `claude-code_2-1-354_agent` in a tool call (measured on 2.1.354).
 _AGENT = re.compile(r"claude-code_(\d+)-(\d+)-(\d+)(?:_|$)")
 #: `.../versions/2.1.354`, the native install's program. Anchored at the end: other tools keep
 #: their versions in directories of that name too (`pyenv/versions/3.11.4/bin/...`).
 _PROGRAM = re.compile(r"/versions/(\d+)\.(\d+)\.(\d+)/?$")
-#: How `claude --version` is asked; the tests replace it.
+#: How `claude --version` is asked, and where a process says what it runs (Linux); the tests replace both.
 RUN = subprocess.run
+PROC = Path("/proc")
 TIMEOUT = 30.0
 
 
@@ -31,6 +35,23 @@ def of_session(env=os.environ) -> str:
     """The version of the session this process was started by, or "" when its environment does not say."""
     found = _AGENT.match(env.get("AI_AGENT") or "") or _PROGRAM.search(env.get("CLAUDE_CODE_EXECPATH") or "")
     return ".".join(found.groups()) if found else ""
+
+
+def of_process(pid) -> str:
+    """The version a running session's process was started from, or "" when it does not say: another install, a
+    process of another user, or a system without /proc. Read only."""
+    try:
+        program = os.readlink(PROC / str(pid) / "exe") if pid else ""
+    except OSError:
+        return ""
+    found = _PROGRAM.search(program.removesuffix(" (deleted)"))   # a version pruned while a session still runs on it
+    return ".".join(found.groups()) if found else ""
+
+
+def known(session, record: dict) -> dict:
+    """A live session's record, with the version its process names where its hooks recorded none."""
+    found = "" if "version" in record else of_process(session.pid)
+    return {**record, "version": found} if found else record
 
 
 def number(version) -> tuple[int, ...] | None:

@@ -136,10 +136,11 @@ def _entry(found) -> dict:
 
 def _merged(old: dict, *, by: str, model: str, version, tasks) -> dict:
     """The record with what was just told, without its time. A model told under one Claude Code version is not
-    carried over to another: what its alias gives there is not known until Claude Code says it."""
+    carried over to another: what its alias gives there is not known until Claude Code says it. Nor is one an
+    earlier release recorded without a version, once a new process starts."""
     new = {key: value for key, value in old.items() if key != "at"}
     if version is not KEEP:
-        if version and new.get("version") and version != new["version"]:
+        if version and version != new.get("version", version if by != "start" else None):
             new.pop("model", None)
             new.pop("by", None)
         new["version"] = version

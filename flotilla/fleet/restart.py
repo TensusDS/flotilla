@@ -29,6 +29,8 @@ from flotilla.ledger.errors import MoveRefused
 MAY_RESTART = reviving.MAY_REVIVE
 #: Seconds to wait for the census to show a seat's new process, and between looks.
 WAIT, POLL = reviving.WAIT, reviving.POLL
+NO_TASKS = "whether it runs background tasks was not recorded"
+NO_VERSION = ("its Claude Code version is not known: no turn of its recorded one, and its process does not say")
 COST = ("A restart keeps a seat's context, tree and rows. A model has a prompt cache of its own, so the seat's next "
         "turn reads its context uncached; a seat idle for longer than the cache lives pays that anyway.")
 
@@ -55,11 +57,12 @@ class Look:
     installed: str
     older: list[Seat] = field(default_factory=list)
     current: list[str] = field(default_factory=list)   # on the installed version, or a later one
-    unknown: list[str] = field(default_factory=list)   # their version was never recorded
+    unknown: list[Seat] = field(default_factory=list)  # no hook and no process says their version
     persons: list[tuple[str, str]] = field(default_factory=list)   # (name, version) of interactive sessions, older
 
     def seat(self, name: str) -> Seat | None:
-        return next((seat for seat in self.older if seat.name == name), None)
+        """A seat not known to run on the installed version."""
+        return next((seat for seat in self.older + self.unknown if seat.name == name), None)
 
 
 def _bookings() -> list | None:
@@ -105,7 +108,7 @@ def _turn(session, record: dict) -> list[str]:
     if record.get("tasks"):
         return ["it runs background tasks"]
     if "tasks" not in record or traces.get("stop-unrecorded", "") >= ended:
-        return ["whether it runs background tasks was not recorded"]
+        return [NO_TASKS]
     return []
 
 
@@ -125,6 +128,8 @@ def _busy(ledger, name: str, session, record: dict, namesakes: int, bookings, qu
     elif any(asked.session == name or (asked.session_id and asked.session_id == session.session_id)
              for asked in questions):
         why.append("a permission question of its waits for an answer")
+    if "version" not in record:
+        why.append(NO_VERSION)
     return tuple(why)
 
 
@@ -133,27 +138,24 @@ def look(ledger, sessions: list, *, installed: str, places, me=None) -> Look:
     for the census is machine-wide - and the person's interactive sessions, against the installed version."""
     from flotilla.fleet import gone, retire
     records = override.sessions(paths.state_dir())
-    ours = [item for item in sessions
-            if gone.in_project(item, places) or item.session_id in places.named_ids(item.name)]
+    ours = gone.of_project(sessions, places)
     found, asked = Look(installed), None
     for name, row in {row.owner: row for row in retire.post_rows(ledger) if row.owner}.items():
-        named = [item for item in ours if item.name == name and item.kind == "background"]
-        session = next((item for item in named if item.session_id == row.session_id), named[0] if named else None)
+        session = gone.seat_session(row, ours, kind="background")
         if session is None:
             continue
-        record, raised = records.get(session.session_id, {}), retire.recorded(row)
-        if "version" not in record:
-            found.unknown.append(name)
-        elif not version.older(record, installed):
+        record, raised = version.known(session, records.get(session.session_id, {})), retire.recorded(row)
+        if "version" in record and not version.older(record, installed):
             found.current.append(name)
-        else:
-            asked = asked or (_bookings(), _questions(ledger))
-            own = me is not None and session.session_id == me.session_id
-            why = ("it runs this command",) if own else _busy(ledger, name, session, record, len(named), *asked)
-            found.older.append(Seat(name, raised, session, record, version.gives(raised, record, installed, records),
-                                    why, own))
+            continue
+        asked = asked or (_bookings(), _questions(ledger))
+        own = me is not None and session.session_id == me.session_id
+        namesakes = sum(item.name == name and item.kind == "background" for item in ours)
+        why = ("it runs this command",) if own else _busy(ledger, name, session, record, namesakes, *asked)
+        (found.older if "version" in record else found.unknown).append(
+            Seat(name, raised, session, record, version.gives(raised, record, installed, records), why, own))
     for item in ours:
-        record = records.get(item.session_id, {})
+        record = version.known(item, records.get(item.session_id, {}))
         if item.kind != "background" and version.older(record, installed):
             found.persons.append((item.name or item.short_id or "an unnamed session", record["version"]))
     return found
@@ -192,32 +194,36 @@ def may(caller_post: str | None) -> None:
 def _described(seat: Seat) -> str:
     running = seat.record.get("model") or "not known"
     gives = f"; a restart gives {seat.gives}" if seat.gives else ""
-    return f"model {seat.raised or 'unknown'} ({running}), Claude Code {seat.record['version']}{gives}"
+    on = seat.record.get("version") or "not known"
+    return f"model {seat.raised or 'unknown'} ({running}), Claude Code {on}{gives}"
 
 
 def _not_restarted(found: Look) -> list[str]:
-    """The sessions no pass takes, for the person, and the seats nothing is known of."""
-    lines = [f"  {name}  Claude Code {on}: an interactive session, never restarted by flotilla; the person leaves it "
-             "and opens it again with `claude --resume`" for name, on in found.persons]
+    """The sessions no pass takes, for the person."""
+    return [f"  {name}  Claude Code {on}: an interactive session, never restarted by flotilla; the person leaves it "
+            "and opens it again with `claude --resume`" for name, on in found.persons]
+
+
+def _headline(found: Look) -> str:
+    """What is known, and of how many seats it is not: "nothing is older" is said only when every seat is known."""
+    untold = f", and of {len(found.unknown)} seat(s) it could not be told" if found.unknown else ""
+    if found.older:
+        return f"Claude Code {found.installed} is installed; {len(found.older)} seat(s) run on an older one{untold}:"
     if found.unknown:
-        lines.append(f"  not known: {', '.join(found.unknown)} - no turn of theirs has recorded a Claude Code version "
-                     "yet, so they are left alone")
-    return lines
-
-
-def nothing(found: Look) -> list[str]:
-    return [f"nothing to restart: no seat runs on a Claude Code older than the installed {found.installed}. A model "
-            "released since may need a newer one: `claude update` is the person's to run",
-            *_not_restarted(found)]
+        return f"no seat is known to run on a Claude Code older than the installed {found.installed}{untold}:"
+    return (f"nothing to restart: no seat runs on a Claude Code older than the installed {found.installed}. A model "
+            "released since may need a newer one: `claude update` is the person's to run")
 
 
 def listing(found: Look) -> list[str]:
-    """`flotilla restart --fleet`: every older seat, free or busy and with what, and what a restart costs."""
-    if not found.older:
-        return nothing(found)
-    lines = [f"Claude Code {found.installed} is installed; {len(found.older)} seat(s) run on an older one:"]
-    for seat in found.older:
-        lines.append(f"  {'busy' if seat.why else 'free'}  {seat.name}  {_described(seat)}"
+    """`flotilla restart --fleet`: every older seat, free or busy and with what, the ones that could not be told,
+    and what a restart costs."""
+    if not found.older and not found.unknown:
+        return [_headline(found), *_not_restarted(found)]
+    lines = [_headline(found)]
+    for seat in found.older + found.unknown:
+        word = "not known" if seat in found.unknown else "busy" if seat.why else "free"
+        lines.append(f"  {word}  {seat.name}  {_described(seat)}"
                      + (f"\n        {'; '.join(seat.why)}" if seat.why else ""))
     return [*lines, *_not_restarted(found), COST,
             "nothing was changed; with the person's yes, `flotilla restart --fleet --yes` restarts the free ones and "
@@ -297,11 +303,10 @@ def fleet(ledger, *, look_again, census, say, run=None, wait: float = WAIT, poll
     A busy seat is recorded as left when it is met, so a pass cut short keeps what it found."""
     found = look_again()
     if not found.older:
+        say(_headline(found))
+    names = [seat.name for seat in found.older + found.unknown if not seat.own]
+    if not names:
         _keep(ledger, found.installed, [], say)
-        for line in nothing(found):
-            say(line)
-        return True
-    names = [seat.name for seat in found.older if not seat.own]
     left = covered_names(ledger, found.installed) & set(names)
     for at, name in enumerate(names):
         seat, why = _checked(look_again, name)
@@ -322,7 +327,7 @@ def fleet(ledger, *, look_again, census, say, run=None, wait: float = WAIT, poll
             left.discard(name)
             say(_done(seat, found.installed))
         _keep(ledger, found.installed, left, say)
-    for seat in found.older:
+    for seat in found.older + found.unknown:
         if seat.own:
             say(f"left {seat.name}: it runs this command; the person restarts it from a terminal with `flotilla "
                 f"restart \"{seat.name}\"`")
@@ -343,9 +348,6 @@ def one(ledger, name: str, *, look_again, census, say, run=None, wait: float = W
         if name in found.current:
             say(f"nothing to restart: {name} runs on the installed Claude Code {found.installed}")
             return True
-        if name in found.unknown:
-            raise RestartRefused(f"no turn of `{name}` has recorded its Claude Code version yet, so whether a restart "
-                                 "changes anything, or cuts something, cannot be told")
         if name in {label for label, _ in found.persons}:
             raise RestartRefused(f"`{name}` is an interactive session, never restarted by flotilla; the person leaves "
                                  "it and opens it again with `claude --resume`")

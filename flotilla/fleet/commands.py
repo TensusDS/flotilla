@@ -529,7 +529,7 @@ def _fleet(ledger, args) -> int:
         print("no post rows: nobody was spawned, or everyone was retired")
     from flotilla.fleet import gone
     why_gone = gone.explainer(ledger)   # asked only for a seat that is not running
-    runs_on = _runs_on(view)
+    runs_on = _runs_on(ledger, view, sessions)
     for item in view:
         if item["stranger"]:
             stop = f"; `claude stop {item['short_id']}` stops it" if item["short_id"] else ""
@@ -572,17 +572,26 @@ def _installed() -> str:
     return found
 
 
-def _runs_on(view: list[dict]):
+def _runs_on(ledger, view: list[dict], sessions: list | None):
     """For a seat of the view, two pieces of its line: the model its session told it runs on, where that says more
-    than the one it was raised on, and what an update of Claude Code left it at (model version design, part 2).
+    than the one it was raised on, and what an update of Claude Code left it at (model version design, part 2). The
+    session is the seat's own, as `flotilla restart` finds it: the view's is the first of its name on the machine.
     `claude --version` is asked once, and only when a live seat's version is known."""
-    from flotilla.fleet import override, version
+    from flotilla.fleet import gone, override, version
     records = override.sessions(paths.state_dir())
-    seats = [records.get(item.get("session_id") or "", {}) for item in view if item.get("live")]
-    installed = _installed() if any(item.get("version") for item in seats) else ""
+    live = [item for item in view if item.get("live")]
+    ours = gone.of_project(sessions or [], gone.places_of(ledger)) if live else []
+    rows = {row.owner: row for row in retire.post_rows(ledger)}
+    known = {}
+    for item in live:
+        session = gone.seat_session(rows[item["name"]], ours) if item["name"] in rows else \
+            next((found for found in ours if found.session_id == item["session_id"]), None)   # a finished helper
+        if session is not None:
+            known[item["name"]] = version.known(session, records.get(session.session_id, {}))
+    installed = _installed() if any("version" in record for record in known.values()) else ""
 
     def said(item: dict) -> tuple[str, str]:
-        record, raised = records.get(item.get("session_id") or "", {}), item.get("model") or ""
+        record, raised = known.get(item["name"], {}), item.get("model") or ""
         running = record.get("model", "")
         shown = f" ({running})" if running and running.lower() != raised.lower() else ""
         gives = version.gives(raised, record, installed, records)

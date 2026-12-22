@@ -1,6 +1,7 @@
 """Which seats an update of Claude Code left behind (model version design, part 2): `older` compares versions, `behind`
 needs a session of the same family that answered on the installed one."""
 
+import dataclasses
 import datetime as dt
 import subprocess
 
@@ -111,6 +112,7 @@ def fleet(tmp_path, monkeypatch):
         assert code == 0, out
         return next(found for found in out.splitlines() if found.startswith("main session 1 "))
     from flotilla.core import paths
+    line.sessions = fake.sessions
 
     def told(sid, model, on):
         override.record_session(paths.state_dir(), sid, by="stop", now=NOW, model=model, version=on, tasks=False)
@@ -130,6 +132,25 @@ def test_the_fleet_says_what_each_seat_really_runs_on(fleet):
     assert line().endswith("model opus (claude-opus-5-5), compacts near 200k, behind: a restart gives "
                            "claude-opus-5-6")
     assert asked == [["claude", "--version"]]
+
+
+def test_a_seat_nothing_was_recorded_of_is_marked_by_its_process(fleet, monkeypatch, tmp_path):
+    line, told, seat, asked = fleet
+    monkeypatch.setattr(version, "PROC", tmp_path / "proc")
+    (tmp_path / "proc" / "77").mkdir(parents=True)
+    (tmp_path / "proc" / "77" / "exe").symlink_to("/opt/claude/versions/2.1.353")
+    line.sessions[0] = dataclasses.replace(line.sessions[0], pid=77)
+    assert line().endswith("model opus, compacts near 200k, started on Claude Code 2.1.353 (2.1.354 is installed)")
+
+
+def test_a_seat_is_marked_by_its_own_session_not_by_a_namesake_elsewhere(fleet):
+    """The census is machine-wide, and another project's seat of the same name may come first in it."""
+    line, told, seat, asked = fleet
+    told(seat, "claude-opus-5-6", NEW)
+    told("sid-elsewhere", "claude-opus-5-5", OLD)
+    line.sessions.insert(0, dataclasses.replace(line.sessions[0], session_id="sid-elsewhere", short_id="elsewhere",
+                                                cwd="/elsewhere"))
+    assert line().endswith("model opus (claude-opus-5-6), compacts near 200k")
 
 
 def test_a_seat_running_what_it_was_raised_on_is_not_named_twice(fleet):

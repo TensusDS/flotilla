@@ -11,7 +11,7 @@ import pytest
 
 from flotilla.core import paths
 from flotilla.core.census import CensusUnavailable, Session
-from flotilla.fleet import gone, override
+from flotilla.fleet import gone, override, version
 from flotilla.fleet import restart as restarting
 from flotilla.ledger.errors import MoveRefused
 from flotilla.watch import fired
@@ -52,6 +52,17 @@ class World:
 
     def trace(self, sid, event, at):
         fired.record(paths.state_dir(), sid, event, root=self.root, at=at)
+
+    def forget(self, sid, on=""):
+        """Raised by a release that recorded no version and no tasks; `on` is what its process says."""
+        override.record_session(paths.state_dir(), sid, by="stop", now=NOW, version="", tasks=None)
+        if on:
+            self.process(next(item.pid for item in self.live if item.session_id == sid), on)
+
+    def process(self, pid, on):
+        found = version.PROC / str(pid)
+        found.mkdir(parents=True, exist_ok=True)
+        (found / "exe").symlink_to(f"/opt/claude/versions/{on}")
 
     def change(self, sid, **fields):
         self.live = [dataclasses.replace(item, **fields) if item.session_id == sid else item for item in self.live]
@@ -222,7 +233,40 @@ def test_only_older_seats_of_this_project_are_looked_at(tmp_path):
     assert [(seat.name, seat.session.session_id, seat.gives) for seat in found.older] == [
         (ONE, "sid-1", "claude-opus-5-6")]
     assert found.older[0].why == ()   # another project's seat of its name is no second session of it
-    assert found.current == ["main session 2"] and found.unknown == ["main session 3"]
+    assert found.current == ["main session 2"] and [seat.name for seat in found.unknown] == ["main session 3"]
+
+
+def test_a_session_nothing_was_recorded_of_is_read_from_its_process(tmp_path):
+    """The first update after this release: every seat was raised before it, and runs hooks that record no version."""
+    world = World(tmp_path, ONE, "main session 2", "main session 3")
+    world.seat("orchestrator 1", 4, kind="interactive")
+    world.forget("sid-1", on=OLD)
+    world.forget("sid-2", on=NEW)
+    world.process(103, "2.1.300")   # its hooks have spoken: their word stands
+    world.forget("sid-4", on=OLD)
+    found = world.look()
+    assert [(seat.name, seat.record["version"]) for seat in found.older] == [(ONE, OLD), ("main session 3", OLD)]
+    assert found.current == ["main session 2"] and found.unknown == [] and found.persons == [("orchestrator 1", OLD)]
+    assert found.older[0].why == ("whether it runs background tasks was not recorded",)
+
+
+def test_the_headline_does_not_claim_what_is_not_known(tmp_path):
+    world = World(tmp_path, ONE, "main session 2")
+    world.forget("sid-1")
+    lines = restarting.listing(world.look())
+    assert lines[0] == ("Claude Code 2.1.354 is installed; 1 seat(s) run on an older one, and of 1 seat(s) it could "
+                        "not be told:")
+    assert (f"  not known  {ONE}  model opus (claude-opus-5-5), Claude Code not known\n"
+            "        whether it runs background tasks was not recorded; its Claude Code version is not known: no turn "
+            "of its recorded one, and its process does not say") in lines
+    record("sid-2", version=NEW)
+    out = "\n".join(restarting.listing(world.look()))
+    assert out.startswith("no seat is known to run on a Claude Code older than the installed 2.1.354, and of 1 "
+                          "seat(s) it could not be told:")
+    assert f"not known  {ONE}" in out and "claude update" not in out and "nothing to restart" not in out
+    ok, said = world.fleet()
+    assert ok and world.respawned() == [] and f"left {ONE}: whether it runs background tasks" in said
+    assert "claude update" not in said and "nothing to restart" not in said
 
 
 def test_the_list_changes_nothing_and_says_who_is_free_who_is_busy_and_the_cost(tmp_path):
@@ -418,7 +462,7 @@ def test_one_seat_that_does_not_come_back_ends_the_yes(tmp_path):
 def test_a_seat_nothing_is_recorded_of_or_not_running_is_refused_by_name(tmp_path):
     world = World(tmp_path, ONE)
     record(version="")
-    with pytest.raises(MoveRefused, match="has recorded its Claude Code version yet"):
+    with pytest.raises(MoveRefused, match="its Claude Code version is not known"):
         world.one(ONE)
     with pytest.raises(MoveRefused, match='`flotilla revive "<name>"` brings back one that is not running'):
         world.one("main session 7")

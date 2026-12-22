@@ -154,16 +154,17 @@ def no_stopped_session_is_asked(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def the_machines_claude_code_is_not_asked(monkeypatch):
+def the_machines_claude_code_is_not_asked(tmp_path, monkeypatch):
     """Which Claude Code a session runs on is read from its hook's environment, and which one is installed from
     `claude --version`. The suite may itself run inside a Claude Code session, so a test sees neither unless it
-    sets them."""
+    sets them. A session nothing was recorded of is read from its process: a test's pid is some other program's here."""
     monkeypatch.delenv("AI_AGENT", raising=False)
     monkeypatch.delenv("CLAUDE_CODE_EXECPATH", raising=False)
 
     def no_claude(*args, **kwargs):
         raise FileNotFoundError("no test asks the real `claude --version`")
     monkeypatch.setattr("flotilla.fleet.version.RUN", no_claude)
+    monkeypatch.setattr("flotilla.fleet.version.PROC", tmp_path / "no-proc-in-tests", raising=False)
 
 
 @pytest.fixture(autouse=True)

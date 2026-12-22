@@ -35,6 +35,34 @@ def test_a_hook_reads_its_sessions_claude_code_version_from_its_environment(env,
     assert version.of_session(env) == found
 
 
+@pytest.mark.parametrize("program, found", [
+    ("/opt/claude/versions/2.1.353", "2.1.353"),
+    ("/opt/claude/versions/2.1.353 (deleted)", "2.1.353"),   # the version was pruned while its session runs on
+    ("/opt/pyenv/versions/3.11.4/bin/python3.11", ""),
+    ("/usr/bin/node", ""),
+    (None, ""),
+])
+def test_a_sessions_process_names_its_version(tmp_path, monkeypatch, program, found):
+    monkeypatch.setattr(version, "PROC", tmp_path)
+    (tmp_path / "77").mkdir()
+    if program:
+        (tmp_path / "77" / "exe").symlink_to(program)
+    assert version.of_process(77) == found
+    assert version.of_process(78) == "" and version.of_process(None) == ""
+
+
+def test_the_process_is_read_only_where_nothing_was_recorded(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setattr(version, "PROC", tmp_path)
+    (tmp_path / "77").mkdir()
+    (tmp_path / "77" / "exe").symlink_to("/opt/claude/versions/2.1.353")
+    session = SimpleNamespace(pid=77)
+    assert version.known(session, {}) == {"version": "2.1.353"}
+    assert version.known(session, {"model": "claude-opus-5-5"}) == {"model": "claude-opus-5-5", "version": "2.1.353"}
+    assert version.known(session, {"version": "2.1.354"}) == {"version": "2.1.354"}
+    assert version.known(SimpleNamespace(pid=78), {"tasks": False}) == {"tasks": False}
+
+
 def test_what_a_hook_says_replaces_the_start_and_the_sessions_own_word(tmp_path):
     told(tmp_path, "claude-opus-5-5", by="start")
     told(tmp_path, "claude-opus-5-6", version="2.1.354", tasks=False)
@@ -79,6 +107,14 @@ def test_a_model_is_not_carried_over_to_another_claude_code_version(tmp_path):
     assert override.session_models(tmp_path, "sid-1") == []
     told(tmp_path, "claude-opus-5-6", version="2.1.354", tasks=False)
     assert override.session_models(tmp_path, "sid-1") == ["claude-opus-5-6"]
+
+
+def test_a_model_recorded_before_versions_were_is_not_carried_over_a_start(tmp_path):
+    """The start of a new process, over a record an earlier release left: which version its model ran on is not
+    known, so it is no word on the one started now."""
+    told(tmp_path, by="start")
+    told(tmp_path, None, by="start", version="2.1.354")
+    assert record(tmp_path)["version"] == "2.1.354" and "model" not in record(tmp_path)
 
 
 def test_what_a_hook_cannot_read_is_not_kept_from_before(tmp_path):
