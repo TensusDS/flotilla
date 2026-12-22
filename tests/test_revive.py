@@ -341,10 +341,14 @@ def test_the_cli_runs_it(tmp_path, monkeypatch):
     monkeypatch.setattr(project, "roots", lambda root, run=None: [Path(root).resolve()])
     monkeypatch.setattr(reviving, "RESPAWN", world.run)
     monkeypatch.setattr(reviving, "SLEEP", lambda seconds: None)
+    from flotilla.core import paths
+    from flotilla.fleet import override, version
+    monkeypatch.setattr(version, "RUN", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "2.1.354\n", ""))
     out = io.StringIO()
     with redirect_stdout(out):
         code = cli.main(["revive", "main session 1", "--root", str(root)])
     assert code == 0 and out.getvalue().startswith("revived main session 1 (f0654558)")
+    assert override.sessions(paths.state_dir())["sid-f0654558"]["version"] == "2.1.354"   # its process did not say
     with redirect_stdout(io.StringIO()) as again:
         assert cli.main(["revive", "main session 1", "--root", str(root)]) == 2
     assert "is running" in again.getvalue()

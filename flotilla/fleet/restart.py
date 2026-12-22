@@ -312,6 +312,7 @@ def _respawned(seat: Seat, installed: str, *, census, run, wait: float, poll: fl
     """Restart one free seat and wait for its new process: what went wrong ("" when it is back), and the Claude Code
     version it runs on now - recorded, or the seat would read as older and be restarted again."""
     short, since = seat.session.short_id, dt.datetime.now(dt.timezone.utc)
+    ended = _ended(seat.session)
     said = reviving.respawn(short, run=run)
     if said:
         return said, ""
@@ -319,7 +320,26 @@ def _respawned(seat: Seat, installed: str, *, census, run, wait: float, poll: fl
     if back is None:
         return (f"ran `claude respawn {short}`, but after {wait:g} s the census shows no new process of it: {seen}; "
                 "`flotilla fleet` says how it stands"), ""
-    return "", reviving.came_back(back, lambda: installed, since=since)
+    on = reviving.came_back(back, lambda: installed, since=since)
+    if _ended(back) == ended:   # a turn that ended since has recorded its own
+        _nothing_runs(back)
+    return "", on
+
+
+def _ended(session) -> str:
+    """When the session's last turn ended, as its stop hook left it."""
+    from flotilla.watch import fired
+    return fired.read(paths.state_dir(), session.session_id).get("stop", "")
+
+
+def _nothing_runs(session) -> None:
+    """A free seat hands nothing over to its new process, so no background task runs there. Recorded, or a seat that
+    was asked by letter would be asked again at the next update."""
+    try:
+        override.record_session(paths.state_dir(), session.session_id, by="start", tasks=False,
+                                now=dt.datetime.now(dt.timezone.utc))
+    except (override.Busy, OSError):   # its next turn records it
+        pass
 
 
 def _keep(ledger, installed: str, left, say) -> None:

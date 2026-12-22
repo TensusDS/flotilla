@@ -56,11 +56,31 @@ def test_the_process_is_read_only_where_nothing_was_recorded(tmp_path, monkeypat
     monkeypatch.setattr(version, "PROC", tmp_path)
     (tmp_path / "77").mkdir()
     (tmp_path / "77" / "exe").symlink_to("/opt/claude/versions/2.1.353")
-    session = SimpleNamespace(pid=77)
+    session = SimpleNamespace(pid=77, started_at_ms=None)
     assert version.known(session, {}) == {"version": "2.1.353"}
-    assert version.known(session, {"model": "claude-opus-5-5"}) == {"model": "claude-opus-5-5", "version": "2.1.353"}
     assert version.known(session, {"version": "2.1.354"}) == {"version": "2.1.354"}
-    assert version.known(SimpleNamespace(pid=78), {"tasks": False}) == {"tasks": False}
+    assert version.known(SimpleNamespace(pid=78, started_at_ms=None), {"tasks": False}) == {"tasks": False}
+
+
+def test_a_model_told_before_the_process_started_is_not_joined_to_its_version(tmp_path, monkeypatch):
+    """Claude Code moves some idle sessions to a new version by itself. The model an earlier release's hook recorded
+    then belongs to the process before: joined to the new one's version it would say what an alias gives there."""
+    from types import SimpleNamespace
+    monkeypatch.setattr(version, "PROC", tmp_path)
+    (tmp_path / "77").mkdir()
+    (tmp_path / "77" / "exe").symlink_to("/opt/claude/versions/2.1.354")
+    session = SimpleNamespace(pid=77, started_at_ms=int(NOW.timestamp() * 1000) + 400)
+    told = {"model": "claude-opus-5-5", "by": "start", "tasks": False}
+
+    def known(at, session=session, **more):
+        return version.known(session, {**told, **({"at": at} if at else {}), **more})
+    same_second, before = NOW.isoformat(), (NOW - dt.timedelta(seconds=1)).isoformat()
+    assert known(same_second) == {**told, "at": same_second, "version": "2.1.354"}   # records keep whole seconds
+    assert known(before) == {"tasks": False, "at": before, "version": "2.1.354"}
+    assert known("") == {"tasks": False, "version": "2.1.354"}   # when it was told is not known
+    assert "model" not in known("yesterday")
+    assert "model" not in known(same_second, SimpleNamespace(pid=77, started_at_ms=None))
+    assert known(before, version="2.1.353")["model"] == "claude-opus-5-5"   # told together: they belong together
 
 
 def test_what_a_hook_says_replaces_the_start_and_the_sessions_own_word(tmp_path):

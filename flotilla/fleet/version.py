@@ -16,6 +16,7 @@ on the alias are the better evidence: another session may run on a full id someb
 
 from __future__ import annotations
 
+import datetime as dt
 import os
 import re
 import subprocess
@@ -49,10 +50,25 @@ def of_process(pid) -> str:
     return ".".join(found.groups()) if found else ""
 
 
+def _told_since(session, record: dict) -> bool:
+    """The record was written after the session's process started, in whole seconds as records keep them."""
+    try:
+        at = dt.datetime.fromisoformat(record.get("at") or "").timestamp()
+    except ValueError:
+        return False
+    return session.started_at_ms is not None and at >= session.started_at_ms // 1000
+
+
 def known(session, record: dict) -> dict:
-    """A live session's record, with the version its process names where its hooks recorded none."""
+    """A live session's record, with the version its process names where its hooks recorded none. A model told before
+    that process started stays out: Claude Code moves some idle sessions to a new version by itself, and the old
+    model beside the new version would say, wrongly, what an alias gives there."""
     found = "" if "version" in record else of_process(session.pid)
-    return {**record, "version": found} if found else record
+    if not found:
+        return record
+    kept = record if _told_since(session, record) else \
+        {key: value for key, value in record.items() if key not in ("model", "by")}
+    return {**kept, "version": found}
 
 
 def number(version) -> tuple[int, ...] | None:

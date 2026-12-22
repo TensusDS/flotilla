@@ -152,6 +152,11 @@ the person. Neither is the session that runs the command: it would cut its own t
 What a restart costs is said with the list: a model has a prompt cache of its own, so the next turn on the new version
 reads the seat's context uncached. A seat idle for longer than the cache lives pays that anyway.
 
+**After the second review.** A version read from the process is never joined to a model recorded before that process
+started: Claude Code moves some idle sessions over by itself, and such a pair would say that the alias still gives the
+old model, and hide the whole fleet's mark. A restart records that nothing runs in the background of the new process
+(the seat was free, so nothing was handed over); that is what makes the letter a matter of once per seat.
+
 ## Not built
 
 - Restarting without the person's yes, and a setting for it.

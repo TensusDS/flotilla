@@ -592,6 +592,35 @@ def test_a_seat_that_was_asked_is_restarted_though_its_tasks_were_never_recorded
     ok, out = world.one(ONE, asked=True)
     assert ok and world.respawned() == ["short1"] and f"restarted {ONE}" in out
     assert world.look().current == [ONE]
+    assert world.look(installed="2.1.355").seat(ONE).why == ()   # asked once: the next update needs no letter
+
+
+@pytest.mark.parametrize("since, tasks", [("session-start", False), ("stop", True)],
+                         ids=["its start hook ran", "a turn of its ended"])
+def test_a_restarted_seat_is_recorded_as_running_nothing_unless_a_turn_since_said_otherwise(tmp_path, since, tasks):
+    world = World(tmp_path, ONE)
+    world.forget("sid-1", on=OLD)
+    run, later = world.run, (dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=5)).isoformat(timespec="seconds")
+
+    def respawn(cmd, **kwargs):
+        done = run(cmd, **kwargs)
+        world.trace("sid-1", since, later)   # the start hook's is compared with the clock, a turn's with the last
+        override.record_session(paths.state_dir(), "sid-1", by="start", now=NOW, version=NEW,
+                                **({"tasks": True} if since == "stop" else {}))
+        return done
+    world.run = respawn
+    assert world.one(ONE, asked=True)[0]
+    assert override.sessions(paths.state_dir())["sid-1"]["tasks"] is tasks
+
+
+def test_a_seat_claude_code_moved_over_by_itself_does_not_hide_the_others(tmp_path):
+    """Its record still names the model of the process before, which says nothing of what the alias gives now."""
+    world = World(tmp_path, ONE, "main session 2")
+    world.forget("sid-1", on=OLD)
+    world.forget("sid-2", on=NEW)
+    world.change("sid-2", started_at_ms=int((NOW + dt.timedelta(hours=1)).timestamp() * 1000))
+    override.record_session(paths.state_dir(), "sid-person", by="stop", now=NOW, model="claude-opus-5-6", version=NEW)
+    assert world.look().seat(ONE).gives == "claude-opus-5-6"
 
 
 NOT_LIFTED = {name: found for name, found in BUSY.items() if found[1] != "whether it runs background tasks was not "
