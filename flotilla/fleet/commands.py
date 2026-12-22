@@ -1,4 +1,4 @@
-"""`flotilla spawn`, `flotilla retire` and `flotilla fleet`."""
+"""`flotilla spawn`, `flotilla retire`, `flotilla revive`, `flotilla restart` and `flotilla fleet`."""
 
 from __future__ import annotations
 
@@ -422,8 +422,15 @@ def _model(ledger, args) -> int:
         print(f"model: {name} (from {source})" if name else
               f"model: not named; the person names it: `{fleet_model.ANSWER}`")
         try:   # the person's line points here for the ways out (fleet model design 5.5)
-            from flotilla.fleet import override
-            notice = override.current(ledger, census())
+            from flotilla.fleet import override, version
+            sessions, records = census(), override.sessions(paths.state_dir())
+            notice = override.current(ledger, sessions)
+            for lead in override.leads(ledger, sessions):
+                record = version.known(lead, records.get(lead.session_id, {}))
+                running = "" if record.get("earlier") else record.get("model", "")   # told under another process
+                print(f"{lead.name} runs on {running}" if running else
+                      f"{lead.name}: the model it runs on is not known; it says so itself: `flotilla fleet model "
+                      "--running <its model>`")
         except Exception:  # noqa: BLE001 - a reading never fails on the hint
             notice = None
         if notice is not None and notice.text:
@@ -455,8 +462,8 @@ def _model(ledger, args) -> int:
 
 
 def _model_note(ledger, args) -> int:
-    """`fleet model --running <name>`: the calling session says the model it runs on - the orchestrator at its
-    start, so a switch kept to its session is seen. `fleet model --mute <hours>`: the person mutes the note that the
+    """`fleet model --running <name>`: the calling session says the model it runs on, until its next hook tells what
+    Claude Code says (model version design, part 1). `fleet model --mute <hours>`: the person mutes the note that the
     fleet's work runs on another model, until that changes (fleet model design 5.5)."""
     import datetime as _dt
     from flotilla.core import caller
@@ -529,6 +536,7 @@ def _fleet(ledger, args) -> int:
         print("no post rows: nobody was spawned, or everyone was retired")
     from flotilla.fleet import gone
     why_gone = gone.explainer(ledger)   # asked only for a seat that is not running
+    runs_on = _runs_on(ledger, view, sessions)
     for item in view:
         if item["stranger"]:
             stop = f"; `claude stop {item['short_id']}` stops it" if item["short_id"] else ""
@@ -542,11 +550,13 @@ def _fleet(ledger, args) -> int:
         tree = item["tree"] if item["tree_exists"] else f"{item['tree']} (missing)"
         lock = "locked" if item["locked"] else "not locked"
         work = ", ".join(f"{row.branch} ({row.state})" for row in item["work"]) or "no open work"
-        model = f"model {item.get('model') or 'unknown'}"
+        running, left_behind = runs_on(item)
+        model = f"model {item.get('model') or 'unknown'}{running}"
         if "window" in item:
             model += f", {compaction.fleet_note(item['window'])}"
         if item.get("borrowed_for"):   # fleet model design 5.3: lent for one task, closed when it is done
             model += f" (borrowed for {visible(item['borrowed_for'])})"
+        model += left_behind
         if item.get("finished"):   # `helper done`, still running on its model until retired
             work = f"finished; close it: `flotilla retire \"{item['name']}\"`"
         print(f"{item['name']}  ({item['post'] or 'no post'})  {live}, {model}\n    tree {tree}{dirty}, {lock}; {work}")
@@ -556,6 +566,49 @@ def _fleet(ledger, args) -> int:
     for line in surface.lines(_paths.state_dir(), _dt.datetime.now(_dt.timezone.utc)):
         print(line)
     return 0
+
+
+def _installed() -> str:
+    """The installed Claude Code version, asked now and noted for the hooks, which do not ask; "" without an answer."""
+    from flotilla.fleet import override, version
+    found = version.installed()
+    try:
+        override.note_installed(paths.state_dir(), found)
+    except (override.Busy, OSError):
+        pass
+    return found
+
+
+def _runs_on(ledger, view: list[dict], sessions: list | None):
+    """For a seat of the view, two pieces of its line: the model its session told it runs on, where that says more
+    than the one it was raised on, and what an update of Claude Code left it at (model version design, part 2). The
+    session is the seat's own, as `flotilla restart` finds it: the view's is the first of its name on the machine.
+    `claude --version` is asked once, and only when a live seat's version is known."""
+    from flotilla.fleet import gone, override, version
+    records = override.sessions(paths.state_dir())
+    live = [item for item in view if item.get("live")]
+    ours = gone.of_project(sessions or [], gone.places_of(ledger)) if live else []
+    rows = {row.owner: row for row in retire.post_rows(ledger)}
+    known = {}
+    for item in live:
+        session = gone.seat_session(rows[item["name"]], ours) if item["name"] in rows else \
+            next((found for found in ours if found.session_id == item["session_id"]), None)   # a finished helper
+        if session is not None:
+            known[item["name"]] = version.known(session, records.get(session.session_id, {}))
+    installed = _installed() if any("version" in record for record in known.values()) else ""
+    evidence = [(item.get("model") or "", known[item["name"]]) for item in live if item["name"] in known]
+
+    def said(item: dict) -> tuple[str, str]:
+        record, raised = known.get(item["name"], {}), item.get("model") or ""
+        running = "" if record.get("earlier") else record.get("model", "")
+        shown = f" ({running})" if running and running.lower() != raised.lower() else ""
+        gives = version.gives(raised, record, installed, records, evidence)
+        if gives:
+            return shown, f", behind: a restart gives {gives}"
+        if version.older(record, installed):
+            return shown, f", started on Claude Code {record['version']} ({installed} is installed)"
+        return shown, ""
+    return said
 
 
 def _limited(ledger, profile: dict, counts: dict, sessions, *, model: str = "") -> tuple[str, list[str]]:
@@ -670,10 +723,59 @@ def _revive(ledger, args) -> int:
     caller_post = retire._post_name(ledger, me.name) if me is not None and me.name else None
     ok, lines = reviving.revive(ledger, args.name, census=census_for(ledger), look=census,
                                 stopped=lambda: gone.stopped_sessions(),
-                                places=lambda: gone.places_of(ledger), caller_post=caller_post)
+                                places=lambda: gone.places_of(ledger), caller_post=caller_post,
+                                installed=_installed)
     for line in lines:
         print(line)
     return 0 if ok else 1
+
+
+def _restart(ledger, args) -> int:
+    """Move the seats an update left behind over to the installed Claude Code (model version design, part 3)."""
+    import datetime as _dt
+    from flotilla.fleet import gone, override
+    from flotilla.fleet import restart as restarting
+    if bool(args.name) == bool(args.fleet):
+        raise MoveRefused("`flotilla restart` takes a seat's name, or --fleet for every seat on an older Claude Code")
+    if args.asked and not args.name:
+        raise MoveRefused("--asked goes with one seat's name: it says that this seat, asked by letter, answered that "
+                          "nothing of its runs in the background")
+    if args.no and (args.name or args.yes):
+        raise MoveRefused("--no goes with --fleet, without --yes: it keeps the person's no to the installed version")
+    try:
+        me = calling_session(census())
+    except CensusUnavailable as err:
+        raise MoveRefused(f"whether a seat is free cannot be told: the census could not be asked ({err})") from err
+    restarting.may(retire._post_name(ledger, me.name) if me is not None and me.name else None)
+    acts = bool(args.name or args.yes)
+    if acts and me is None and os.environ.get("CLAUDECODE"):
+        raise MoveRefused("cannot tell which session runs this, and restarting it would cut its own turn; nothing was "
+                          "restarted: run it from a terminal")
+    installed = _installed()
+    if not installed:
+        raise MoveRefused("`claude --version` did not say which version is installed, so no seat can be told to be on "
+                          "an older one")
+    if args.no:
+        try:
+            print(restarting.declined(ledger, installed, now=_dt.datetime.now(_dt.timezone.utc)))
+        except (override.Busy, OSError) as err:
+            raise MoveRefused(f"the no could not be recorded ({err}); run it again") from err
+        return 0
+    places, seats = gone.places_of(ledger), census_for(ledger)
+
+    def look():
+        return restarting.look(ledger, seats(), installed=installed, places=places, me=me)
+
+    def say(line: str) -> None:   # at once: a pass takes seconds per seat, and may be cut short
+        print(line, flush=True)
+    if not acts:
+        print("\n".join(restarting.listing(
+            look(), override.update_word(paths.state_dir(), ledger.repo_key, installed))))
+        return 0
+    if args.name:
+        return 0 if restarting.one(ledger, args.name, look_again=look, census=census, say=say, asked=args.asked) \
+            else 1
+    return 0 if restarting.fleet(ledger, look_again=look, census=census, say=say) else 1
 
 
 def _helper(ledger, args) -> int:
@@ -700,7 +802,7 @@ def _helper(ledger, args) -> int:
 def run_fleet_command(args) -> int:
     try:
         ledger = open_ledger(Path(args.root))
-        return {"spawn": _spawn, "fleet": _fleet, "retire": _retire, "revive": _revive,
+        return {"spawn": _spawn, "fleet": _fleet, "retire": _retire, "revive": _revive, "restart": _restart,
                 "helper": _helper}[args.command](ledger, args)
     except (MoveRefused, PostError, CensusUnavailable, launch.LaunchError, config.ConfigError,
             repo.NotARepository, StorageCorrupt) as err:

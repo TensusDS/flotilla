@@ -71,10 +71,10 @@ fleet.
 **Pin a release** instead, to choose when you move: name a tag on the first line (the tags are listed in
 [CHANGELOG.md](CHANGELOG.md)):
 
-    claude plugin marketplace add TensusDS/flotilla#v0.35.1 --scope project
+    claude plugin marketplace add TensusDS/flotilla#v0.36.0 --scope project
     claude plugin install flotilla@flotilla --scope project
 
-That writes `"ref": "v0.35.1"` into the project's settings and installs that release; `claude plugin update` stays on
+That writes `"ref": "v0.36.0"` into the project's settings and installs that release; `claude plugin update` stays on
 it. A machine keeps one marketplace of a name for all its projects, so give the projects on one machine the same
 channel or pin; `/flotilla:doctor` names a pin the machine does not follow. And a tag can be moved on GitHub, so a pin
 chooses when you move, not who can change what the tag names.
@@ -427,6 +427,53 @@ read; `! flotilla fleet model <name>` is your line to name it - it writes the pr
 this machine until trunk names it. A profile from before 0.32 that names no model (`one`) raises no seat until you
 name one: the orchestrator puts the question to you, and `flotilla fleet` shows the model each seat runs on.
 
+**A new model version.** `opus` names a family; which version it gives is decided inside Claude Code, and a session
+keeps the Claude Code it was started on for as long as it runs. So after an update a fleet runs on two versions at
+once. `flotilla fleet` shows the version behind the name, as each seat's hooks last read it from Claude Code, and
+marks the seats left behind:
+
+```
+app-main session 57  (main)  alive (working), claude attach 3f2a9c10, model opus (claude-opus-5-6), compacts near 200k
+app-main session 55  (main)  alive (working), claude attach 91be0d44, model opus (claude-opus-5-5), compacts near 200k, behind: a restart gives claude-opus-5-6
+app-sender 26  (sender)  alive (working), claude attach c07e5512, model opus (claude-opus-5-5), compacts near 200k, started on Claude Code 2.1.353 (2.1.354 is installed)
+```
+
+`behind` needs evidence: a session of the same family that has answered on the installed version with a higher model -
+one of this fleet's own seats raised on the same name, when there is one. Until there is any, a seat on an older Claude
+Code shows the two versions instead. A seat raised on a full id (`claude-opus-5-5`) asked for that version and is never
+behind.
+
+The orchestrator is told once per update and asks you once; its post has it restart nothing without your yes. On a no
+it runs `flotilla restart --fleet --no`, and the watch says nothing more of that version.
+`flotilla restart --fleet` changes nothing: it lists each seat on an older Claude Code as free or busy, and with what.
+With your yes, `flotilla restart --fleet --yes` restarts the free ones one after another (`claude respawn`), each
+checked again right before; a seat keeps its context, name, tree and rows. A seat in a turn, with a background task,
+a place in the lane or a permission question waiting is busy, and so is one flotilla cannot tell about: a restart would
+cut its work. Your yes covers those too: the watch names each once it is free, and the orchestrator restarts it
+without asking again. `flotilla restart "<seat>"` takes one seat under the same check. If a seat does not come back,
+the rest are left alone and you are told. Your own sessions are never restarted; the list names them for you. An
+orchestrator that runs in the background cannot restart itself: it ends its watch and its turn, and gives you the line
+to run from a terminal or, with `!` in front, in a Claude Code session of your own. A model has a prompt cache of its
+own, so a restarted seat's next turn reads its context uncached - as it does anyway after a long wait. flotilla never
+updates Claude Code: that is `claude update`, yours to run.
+
+**Coming from a flotilla before 0.36.0**, move the orchestrator over first: a running session keeps the flotilla it
+started with, so it has neither these commands nor the instructions for them. Once the project's install is on 0.36.0,
+start with a new session in the project's main checkout; if your own session leads the fleet, leave it and open it
+again (`claude --resume`). A session from before the update still compares the posts with the old templates and finds
+nothing to do. In the new one, `/flotilla:doctor` names the posts that are older: bring
+`.flotilla/posts/orchestrator.md` up to template 36 and land it with `flotilla onboard publish`, for the fleet reads
+its posts from trunk. Then tell your own leading session to read that post on trunk again. An orchestrator that runs
+in the background was given its post when it was raised: retire it and start a new one from the new session; the
+ledger keeps the work. If you let `/flotilla:update` stand the fleet down, do all this before you raise it again.
+
+A seat raised by an earlier flotilla keeps the hooks it started with, and those recorded none of this. Its version is
+read from its process (on Linux, with Claude Code's native install; elsewhere the list says it is not known), but not
+always the model it answers on, so the orchestrator may not be told of it by itself: say that a new model is out, and
+it looks. What such a seat runs in the background only the seat can tell. With your yes the orchestrator asks it by
+letter, once, and restarts it with `flotilla restart "<seat>" --asked` when it answers that nothing does; from then on
+its hooks record.
+
 **A seat stopped on a usage limit** reads `limited until <time>` in `flotilla fleet` and `flotilla watch`, not
 idle: a hook records the limit when Claude Code ends a seat's turn on it, and the seat's next normal turn clears it.
 `flotilla status` marks the rows waiting on such a seat, and when every seat of the fleet is limited the
@@ -489,11 +536,13 @@ done`), or the row it is for closes, the orchestrator's watch tells it to close 
 by itself.
 
 **A switch noticed.** Claude Code saves a `/model` choice as the model every new session starts on. While a fleet
-works, flotilla reads - never writes - Claude Code's `model` setting and the model the orchestrator started on (or
-says it runs on, `flotilla fleet model --running <name>`). When either is not the fleet's model, the orchestrator and
-your line say so, at most once an hour, with three ways out: make it the fleet's model (`! flotilla fleet model
-<name>`), mute the note (`! flotilla fleet model --mute <hours>`, until what differs changes), or switch back with
-`/model <default>` in the orchestrator's session (`s` in the picker keeps it to that session). With no orchestrator
+works, flotilla reads - never writes - Claude Code's `model` setting and the model the orchestrator runs on, which
+its hooks record at its start, at the end of each turn and at a switch. When either is not the fleet's model, the
+orchestrator and your line say so, at most once an hour, with three ways out: make it the fleet's model (`! flotilla
+fleet model <name>`), mute the note (`! flotilla fleet model --mute <hours>`, until what differs changes), or switch
+back with `/model <default>` in the orchestrator's session (`s` in the picker keeps it to that session), which ends
+the note at the next prompt. Claude Code below 2.1.345 names no model at a turn's end: `flotilla fleet model` then says
+that the orchestrator's is not known, and it says so itself with `--running <name>`. With no orchestrator
 alive nothing is said: a session outside the fleet takes Claude Code's own setting. Only the user settings are
 read: a project's `.claude/settings.json` `model` or `ANTHROPIC_MODEL` is not seen.
 
@@ -885,7 +934,8 @@ So nothing comes as a surprise:
   holds. Before each Bash command it runs the guards, which may refuse the command. When a background session tries to
   stop while it holds a move and records no wait, it is asked once to move or record the wait. A background seat
   with open work and nothing scheduled is asked, at the same stop, to schedule flotilla's keep-alive task, and to
-  delete it once its work is done ([The posts](#the-posts)). A background session
+  delete it once its work is done ([The posts](#the-posts)). At a session's start, at the end of each turn and at a
+  model switch it records which model and Claude Code version the session runs on. A background session
   other than the orchestrator that tries to ask you a question (`AskUserQuestion`) is refused and told to send it to
   the orchestrator, since nobody is attached to answer it. In `ask` mode a background session's permission request
   goes to the orchestrator; it is refused when nobody answers in nine minutes, at once when no orchestrator is alive,

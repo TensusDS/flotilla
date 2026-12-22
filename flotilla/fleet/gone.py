@@ -231,6 +231,20 @@ def in_project(session: Session, places) -> bool:
     return _places(places).holds(session)
 
 
+def of_project(sessions, places) -> list[Session]:
+    """The sessions of this project: those that work in it, and those the ledger names for their seat by id. The
+    census is machine-wide, and another project's seat may carry the same name."""
+    places = _places(places)
+    return [item for item in sessions if in_project(item, places) or item.session_id in places.named_ids(item.name)]
+
+
+def seat_session(row, sessions, *, kind: str = "") -> Session | None:
+    """The post row's own session among this project's (`of_project`): the one it records, else the first of its
+    name; `kind` asks for one of that kind."""
+    named = [item for item in sessions if item.name == row.owner and kind in ("", item.kind)]
+    return next((item for item in named if item.session_id == row.session_id), named[0] if named else None)
+
+
 def last_session(sessions: list[Session], name: str, places) -> Session | None:
     """The seat's latest session in this project, by `startedAt`; None when it has none."""
     places = _places(places)

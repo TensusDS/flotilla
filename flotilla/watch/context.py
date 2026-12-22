@@ -107,7 +107,22 @@ class Context:
         except Exception:  # noqa: BLE001 - a hint; the fleet's other items never wait on it
             lane = []
         return surface.items(_paths.state_dir(), _dt.datetime.now(_dt.timezone.utc),
-                             project=self.ledger.repo_key) + self.owed() + found + collector + lane
+                             project=self.ledger.repo_key) + self.owed() + found + collector + lane + self.behind()
+
+    def behind(self) -> list:
+        """The seats an update of Claude Code left on an older model version, and the ones the person's yes to a
+        restart covers that are free now (model version design, part 4); none when it cannot be worked out."""
+        from flotilla.core import paths as _paths
+        from flotilla.fleet import gone, override, restart
+        from flotilla.watch import fleet
+        try:
+            installed, behind, free = restart.watched(self.ledger, self.sessions,
+                                                      places=lambda: gone.places_of(self.ledger))
+            at = override.update_word(_paths.state_dir(), self.ledger.repo_key, installed).get(override.TOLD) \
+                if behind else None
+            return fleet.behind_items(installed, behind, free, override.moment(at) if at else "")
+        except Exception:  # noqa: BLE001 - a hint; the fleet's other items never wait on it
+            return []
 
     def limited(self) -> dict:
         """The usage limit each census session stopped on, by name (fleet model design 5.6); none when the record

@@ -2,13 +2,17 @@
 
 Claude Code's `/model` saves its choice as the default every later session starts on, so a switch made for one task
 quietly becomes the model the person's sessions - the orchestrator's among them - run on. flotilla reads and never
-writes: the `model` key of Claude Code's user settings, and the model the orchestrator started on (the SessionStart
-hook's `model`) or says it runs on (`flotilla fleet model --running <name>`) - both kept, either may differ. While a
-session of the orchestrator post lives and one of them is not what it should be (the fleet's default; the
-orchestrator post's own model, when it names one), the orchestrator is told at most once an hour, and the person's
-line carries it - shown, like the rest of that line, on a prompt a person typed. The ways out fit the cause: make it
-the default, mute the note, or switch back. A mute lasts its hours, or until the models that differ change; once
-nothing differs, it is gone. A seat on a borrowed model (5.3) is not an override: it is counted, not noted.
+writes: the `model` key of Claude Code's user settings, and the model the orchestrator runs on, as its hooks last
+told it - at its start, at the end of each turn, and when the model is switched (issue #7: with the start alone, a
+switch back never ended the note) - or as it said itself (`flotilla fleet model --running <name>`). While a session
+of the orchestrator post lives and one of them is not what it should be (the fleet's default; the orchestrator
+post's own model, when it names one), the orchestrator is told at most once an hour, and the person's line carries
+it - shown, like the rest of that line, on a prompt a person typed. The ways out fit the cause: make it the default,
+mute the note, or switch back. A mute lasts its hours, or until the models that differ change; once nothing differs,
+it is gone. A seat on a borrowed model (5.3) is not an override: it is counted, not noted.
+
+The same hooks tell, for every session, the Claude Code version it runs on and whether background tasks still ran
+when its last turn ended (model version design, part 1). They are kept in the same record.
 """
 
 from __future__ import annotations
@@ -113,27 +117,180 @@ def _table(data: dict, key: str) -> dict:
     return found
 
 
-def record_session_model(state: Path, session_id: str, model, *, now: dt.datetime, said: bool = False) -> None:
-    """The model a session runs on, as it last told: its start (and a resume, `/clear` or compaction) or - `said` -
-    its own word. The latest wins, so a switch back clears the note (re-review of 781fde3: keeping both left a
-    switched-back orchestrator noted for life); `by` says which told it."""
-    model = _model_word(model)
-    if not session_id or not model:
+#: "Nothing said about this": the recorded value stays, where None or "" says it is not known any more.
+KEEP = object()
+
+
+def _entry(found) -> dict:
+    """One session's record as it can be used: a field of another shape, or with nothing in it, is not there."""
+    from flotilla.fleet import version
+    if not isinstance(found, dict):
+        return {}
+    usable = {"model": _model_word(found.get("model")),
+              "version": found.get("version") if version.number(found.get("version")) else None,
+              "tasks": found.get("tasks") if isinstance(found.get("tasks"), bool) else None,
+              "by": found.get("by") if isinstance(found.get("by"), str) else None,
+              "at": found.get("at") if isinstance(found.get("at"), str) else None}
+    return {key: value for key, value in usable.items() if value not in (None, "")}
+
+
+def _merged(old: dict, *, by: str, model: str, version, tasks) -> dict:
+    """The record with what was just told, without its time. A model told under one Claude Code version is not
+    carried over to another: what its alias gives there is not known until Claude Code says it. Nor is one an
+    earlier release recorded without a version, once a new process starts."""
+    new = {key: value for key, value in old.items() if key != "at"}
+    if version is not KEEP:
+        if version and version != new.get("version", version if by != "start" else None):
+            new.pop("model", None)
+            new.pop("by", None)
+        new["version"] = version
+    if tasks is not KEEP:
+        new["tasks"] = tasks
+    if model:
+        new.update(model=model, by=by)
+    return _entry(new)
+
+
+def record_session(state: Path, session_id: str, *, by: str, now: dt.datetime, model=None, version=KEEP,
+                   tasks=KEEP, still=None) -> None:
+    """What a session last told of itself: the model it runs on, its Claude Code version, and whether background
+    tasks ran when its last turn ended. The latest wins, so a switch back clears the note (re-review of 781fde3:
+    keeping both left a switched-back orchestrator noted for life); `by` says which told the model: `start` (or a
+    resume, `/clear` or compaction), `stop`, `switch`, or `word`, the session's own. Every turn of every seat passes
+    here, so a record that would not change takes no lock and writes nothing. `still` is asked under the lock: when it
+    says no, what the caller knew is out of date, and nothing is written."""
+    if not session_id:
+        return
+
+    def changed(sessions) -> dict | None:
+        old = _entry(sessions.get(session_id)) if isinstance(sessions, dict) else {}
+        new = _merged(old, by=by, model=_model_word(model), version=version, tasks=tasks)
+        return None if new == {key: value for key, value in old.items() if key != "at"} else new
+    if changed(_load(state).get("sessions")) is None:
         return
     with _edit(state) as data:
         sessions = _table(data, "sessions")
-        sessions[session_id] = {"model": model, "by": "word" if said else "start",
-                                "at": now.isoformat(timespec="seconds")}
+        new = changed(sessions)
+        if new is None or (still is not None and not still()):   # another hook of the same session was first
+            return
+        sessions[session_id] = {**new, "at": now.isoformat(timespec="seconds")}
         if len(sessions) > KEPT_SESSIONS:
-            newest = sorted(sessions.items(), key=lambda item: str((item[1] or {}).get("at", "")))[-KEPT_SESSIONS:]
+            newest = sorted(sessions.items(), key=lambda item: _entry(item[1]).get("at", ""))[-KEPT_SESSIONS:]
             data["sessions"] = dict(newest)
+
+
+def record_session_model(state: Path, session_id: str, model, *, now: dt.datetime, said: bool = False) -> None:
+    """The model alone, from a session's start or - `said` - its own word."""
+    record_session(state, session_id, by="word" if said else "start", now=now, model=model)
+
+
+def sessions(state: Path) -> dict[str, dict]:
+    """Every session's record by its id: `model`, `by`, `version`, `tasks`, `at`, each only when it is known."""
+    found = _load(state).get("sessions")
+    if not isinstance(found, dict):
+        return {}
+    return {key: _entry(value) for key, value in found.items() if isinstance(value, dict)}
 
 
 def session_models(state: Path, session_id: str) -> list[str]:
     """The model a session last told it runs on, as a list ([] when none was told)."""
-    found = (_load(state).get("sessions") or {}).get(session_id)
-    word = _model_word(found.get("model")) if isinstance(found, dict) else ""
+    word = sessions(state).get(session_id, {}).get("model")
     return [word] if word else []
+
+
+def note_installed(state: Path, version: str) -> None:
+    """The Claude Code version `claude --version` named, kept for the hooks, which do not ask for it. No answer is
+    no news, and the same answer writes nothing."""
+    from flotilla.fleet import version as claude_code
+    if claude_code.number(version) is None or version == installed(state):
+        return
+    with _edit(state) as data:
+        data["installed"] = version
+
+
+def installed(state: Path) -> str:
+    """The installed Claude Code version as last asked, or ""."""
+    from flotilla.fleet import version
+    found = _load(state).get("installed")
+    return found if version.number(found) is not None else ""
+
+
+def keep_restart(state: Path, repo: str, version: str, left) -> None:
+    """The seats the person's yes to a restart onto Claude Code `version` still covers (model version design, part
+    4); none left ends the record."""
+    with _edit(state) as data:
+        mine = _table(_table(data, "repos"), repo)
+        if left:
+            mine["restart"] = {"version": version, "left": sorted(left)}
+        else:
+            mine.pop("restart", None)
+
+
+def drop_restart(state: Path, repo: str, kept: dict) -> None:
+    """End the yes `kept`, as it was read - unless another has taken its place since."""
+    with _edit(state) as data:
+        if _restart(data, repo) == kept:
+            _table(_table(data, "repos"), repo).pop("restart", None)
+
+
+#: What passed about an update: the orchestrator was told that seats are behind, and the person said no to it.
+TOLD, NO = "told", "no"
+
+
+def update_word(state: Path, repo: str, version: str) -> dict:
+    """When each of TOLD and NO was first said of the update to Claude Code `version`; {} for another version: a new
+    update is a new question."""
+    return _update(_load(state), repo, version)
+
+
+def _update(data: dict, repo: str, version: str) -> dict:
+    repos = data.get("repos")
+    mine = repos.get(repo) if isinstance(repos, dict) else None
+    found = mine.get("update") if isinstance(mine, dict) else None
+    if not isinstance(found, dict) or found.get("version") != version:
+        return {}
+    return {word: found[word] for word in (TOLD, NO) if _when(found.get(word)) is not None}
+
+
+def note_update(state: Path, repo: str, version: str, word: str, *, now: dt.datetime) -> None:
+    """Keep that `word` was said of the update to `version`; what was said of another version goes, and a word
+    already kept stays as it was first said. A no ends the yes before it."""
+    if word in update_word(state, repo, version) and not (word == NO and restart_left(state, repo)):
+        return
+    with _edit(state) as data:
+        mine = _table(_table(data, "repos"), repo)
+        mine["update"] = {word: now.isoformat(timespec="seconds"), **_update(data, repo, version), "version": version}
+        if word == NO:
+            mine.pop("restart", None)
+
+
+def drop_update(state: Path, repo: str, word: str) -> None:
+    """Take `word` back: a yes after a no, or a question to be asked again."""
+    with _edit(state) as data:
+        found = _table(_table(data, "repos"), repo).get("update")
+        if isinstance(found, dict):
+            found.pop(word, None)
+
+
+def moment(at: str) -> str:
+    """A kept time as a line shows it: `2026-12-22 12:00 UTC`."""
+    when = _when(at)
+    return f"{when.astimezone(dt.timezone.utc):%Y-%m-%d %H:%M} UTC" if when is not None else "an unknown time"
+
+
+def restart_left(state: Path, repo: str) -> dict:
+    """`{"version": ..., "left": [names]}` while a yes still covers seats, else {}."""
+    return _restart(_load(state), repo)
+
+
+def _restart(data: dict, repo: str) -> dict:
+    repos = data.get("repos")
+    mine = repos.get(repo) if isinstance(repos, dict) else None
+    found = mine.get("restart") if isinstance(mine, dict) else None
+    if not isinstance(found, dict) or not isinstance(found.get("version"), str) \
+            or not isinstance(found.get("left"), list):
+        return {}
+    return {"version": found["version"], "left": [name for name in found["left"] if isinstance(name, str)]}
 
 
 def _visible(text: str) -> str:
@@ -221,6 +378,24 @@ def mute(state: Path, repo: str, what: str, *, hours: int, now: dt.datetime) -> 
     return until
 
 
+def leads(ledger, sessions, *, rows: dict | None = None, members: list | None = None) -> list:
+    """This project's live sessions of the orchestrator post. `rows` and `members` spare a hook what it already
+    read."""
+    from flotilla.ledger import project
+    from flotilla.posts import PostError, post_for_session
+
+    def leading(name: str) -> bool:
+        try:
+            found = post_for_session(ledger.posts, name)
+        except PostError:
+            return False
+        return found is not None and found.name == "orchestrator"
+    if members is None:
+        members = project.members(list(sessions or []), rows if rows is not None else ledger.rows(),
+                                  project.roots(ledger.root, run=ledger.run))
+    return [item for item in members if item.name and leading(item.name)]
+
+
 def current(ledger, sessions, *, rows: dict | None = None, members: list | None = None, env=os.environ,
             home: Path | None = None) -> Notice:
     """The notice for this project now: its default, its live leads (sessions of the orchestrator post), the models
@@ -228,8 +403,6 @@ def current(ledger, sessions, *, rows: dict | None = None, members: list | None 
     is not named (spawn asks for it then). `rows` and `members` spare a hook what it already read."""
     from flotilla.core import paths
     from flotilla.fleet import launch
-    from flotilla.ledger import project
-    from flotilla.posts import PostError, post_for_session
     post = ledger.posts.get("orchestrator")
     if post is None:
         return Notice()
@@ -239,19 +412,9 @@ def current(ledger, sessions, *, rows: dict | None = None, members: list | None 
     except launch.LaunchError:   # ModelUnnamed among them
         return Notice()
     default = str(resolved["fleet"]["model"])
-
-    def leads(name: str) -> bool:
-        try:
-            found = post_for_session(ledger.posts, name)
-        except PostError:
-            return False
-        return found is not None and found.name == "orchestrator"
-    if members is None:
-        members = project.members(list(sessions or []), rows if rows is not None else ledger.rows(),
-                                  project.roots(ledger.root, run=ledger.run))
     state = paths.state_dir()
     setting = settings_model(env, home)
     found = [check(default, lead_live=True, settings_model=setting, lead_models=session_models(state, item.session_id),
                    lead_name=item.name, lead_expected=launch.model_for(resolved, post))
-             for item in members if item.name and leads(item.name)]
+             for item in leads(ledger, sessions, rows=rows, members=members)]
     return next((notice for notice in found if notice.what), found[0] if found else Notice())

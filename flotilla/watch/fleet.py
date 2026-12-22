@@ -24,6 +24,7 @@ BORROWED = "borrowed-done"
 COLLECTOR, DISK = "collector", "disk"
 OWED = "owed"
 LIMITED, ALL_LIMITED = "limited", "all-limited"
+BEHIND, FREE = "behind", "free"
 IDLE_SEAT_MINUTES = 60
 PILE_MOVES = 3   # this many moves of one seat nobody waits on, while a peer of its post holds none
 SEATS = "seats"
@@ -96,6 +97,45 @@ def owed_items(found) -> list[Item]:
     return [Item(OWED, "", f"decision owed to the person: {item.what} - ask them (AskUserQuestion); they run "
                            f"`{item.answer}`. {item.question}", "", who=item.id)
             for item in found]   # what to do first: a shown line is cut at 200 characters (branch review, I3)
+
+
+def told(ctx, items, now: dt.datetime) -> None:
+    """The orchestrator was just shown these items: when one names seats left behind, keep that it was, so a later
+    full list - after a compaction, in a new orchestrator - does not have the person asked twice."""
+    from flotilla.core import paths
+    from flotilla.fleet import override
+    try:
+        for item in items:
+            if item.kind == BEHIND and ctx.is_orchestrator:
+                override.note_update(paths.state_dir(), ctx.ledger.repo_key, item.who, override.TOLD, now=now)
+    except Exception:  # noqa: BLE001 - a word that cannot be kept never costs the list it was shown in
+        pass
+
+
+def behind_items(installed: str, behind: list, free: list, told_at: str = "") -> list[Item]:
+    """The seats an update of Claude Code left on an older model version (model version design, part 4). One item for
+    the update, whoever is behind: it does not come back at every seat. And one for each seat the person's yes covers
+    once a restart cuts nothing of it, or only the seat itself can tell. What to do comes first, the names last: a
+    shown line is cut at 200 characters. `told_at`: when the orchestrator was first told of this update."""
+    from flotilla.fleet.version import plain
+    items = []
+    if behind:
+        runs = ", ".join(sorted({plain(seat.record["model"]) for seat in behind}))
+        gives = ", ".join(sorted({seat.gives for seat in behind}))
+        run = "were last known on" if any(seat.record.get("earlier") for seat in behind) else "run on"
+        ask = (f"said on {told_at}; if the person has answered, do not ask again. If not, run `flotilla restart --fleet` "
+               "and ask them" if told_at else "run `flotilla restart --fleet`, then ask the person once")
+        items.append(Item(BEHIND, "", f"{ask}: {len(behind)} seat(s) "
+                                      f"{run} {runs}, and Claude Code {installed} is expected to give {gives}: "
+                                      f"{', '.join(seat.name for seat in behind)}", "", who=installed))
+    for seat in free:
+        text = (f"run `flotilla restart \"{seat.name}\" --asked` once {seat.name} has answered by letter that nothing of "
+                "its runs in the background (ask it once: that was not recorded); the person's yes to Claude Code "
+                f"{installed} covers it") if seat.why else \
+            (f"{seat.name} is free now, and the person's yes to Claude Code {installed} covers it: run `flotilla "
+             f"restart \"{seat.name}\"`, no need to ask again")
+        items.append(Item(FREE, "", text, "", who=f"{installed} {seat.name}"))
+    return items
 
 
 def fleet(rows: dict, profile: dict, sessions, *, post_of, former_of=None, breaks=(), asking=(), claimers=frozenset(),

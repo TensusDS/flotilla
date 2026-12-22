@@ -1,6 +1,6 @@
 # Privacy policy
 
-Last updated: 2026-12-12. Applies to flotilla 0.7.0 and later.
+Last updated: 2026-12-22. Applies to flotilla 0.7.0 and later.
 
 flotilla is a Claude Code plugin that runs on your machine. It has no server, no account, no telemetry and no
 analytics, and its authors receive no data from it. The only network calls it makes are `git` to your repository's
@@ -15,7 +15,8 @@ own remote and `gh` to GitHub, with your credentials - listed under [Network](#n
 - **What Claude Code says about its sessions and plugins**, to know which session holds which post and what a seat
   will load: the list of running sessions (`claude agents --json`: names, ids, working directories, status), each
   session's registry entry (`~/.claude/sessions/<pid>.json`, for how it was started), `~/.claude.json` for whether
-  a directory is trusted, `claude plugin list --json` and the manifests of the plugins it names; to say why a seat
+  a directory is trusted, the program a session's process runs (`/proc/<pid>/exe`, for its Claude Code version, where
+  no hook recorded it), `claude plugin list --json` and the manifests of the plugins it names; to say why a seat
   stopped, the stopped sessions too (`claude agents --json --all`) and the end of Claude Code's `daemon.log`, for
   the daemon's `bg retire` lines. It writes none of them.
 - **Permission questions** a background session raises in `ask` mode, so the orchestrator can put them to you.
@@ -37,6 +38,8 @@ its path.
 | Override records | a command run with `FLOTILLA_GATE_OVERRIDE` and the reason given, with any `NAME=value` and URL password removed | until you delete them |
 | Fleet and lane state | seat names, which session leads, machine bookings for long runs | until you delete them |
 | Hook activity | per session id: which hook last ran and when, and whether it was told the opt-in is off | until you delete it |
+| What a session runs on | per session id: the model, the Claude Code version, whether background tasks ran when its last turn ended, and when that last changed (`override.json`) | the 1000 sessions last changed |
+| Moving to a new Claude Code | the installed version; per project: when the orchestrator was told that seats are behind it, when you said no, and the names of the seats your yes still covers (`override.json`) | until the next version, or until every seat has moved |
 | Turn starts | per session id: when its last turn started, for the seat keep-alive's time limit (`fleet/turns.jsonl`) | 30 days |
 
 Working notes have their own append-only log under the state directory, `memos/<repo key>.jsonl`. Replacing a

@@ -98,6 +98,33 @@ def test_the_orchestrator_post_keeps_one_watch_running():
     assert "flotilla watch --wait 3600" in text and "/flotilla:permit" in text
 
 
+def test_the_orchestrator_asks_the_person_once_before_it_restarts_the_fleet():
+    """Model version design, part 4: the list first, then the person's yes, and only then `--yes`."""
+    from flotilla.posts import load_post
+    post = load_post(ROOT / "templates" / "posts" / "orchestrator.md")
+    assert post.template_version >= 36
+    text = " ".join(post.body.split())
+    at = text.index("When `watch` says seats run on an older model version")
+    part = text[at:text.index("- When the person asks for a session on another model")]
+    assert "or the person tells you a new model is out" in part
+    assert part.index("`flotilla restart --fleet`") < part.index("AskUserQuestion") < part.index(
+        "`flotilla restart --fleet --yes`")
+    assert "only on their yes" in part and "without asking again" in part and "never restart" in part
+    # a no has a place, and an item said before is not asked again
+    assert "On a no run `flotilla restart --fleet --no`" in part and "said before" in part
+    # a letter goes to the seats nothing was recorded of, once each, and after the yes
+    assert part.index("`flotilla restart --fleet --yes`") < part.index("ask by letter only the seats")
+    assert "once each" in part and '`flotilla restart "<name>" --asked`' in part
+    # its own watch is a background task: the person's line is refused while it runs
+    own = part[part.index("Your own seat"):]
+    assert own.index("(TaskStop)") < own.index("from a terminal") < own.index("end your turn")
+    # `claude update` only when nothing is unknown
+    assert "knows every seat and finds none older" in part
+    assert "When `flotilla fleet model` does not know which model you run on" in text and "--running" in text
+    skill = " ".join((ROOT / "skills" / "flotilla" / "SKILL.md").read_text(encoding="utf-8").split())
+    assert "`flotilla restart --fleet`" in skill and "only on the person's yes" in skill
+
+
 def test_the_sender_post_carries_the_direct_push_sequence():
     from flotilla.posts import TEMPLATE_DIR
     text = (TEMPLATE_DIR / "sender.md").read_text(encoding="utf-8")

@@ -117,7 +117,11 @@ flight and no wait recorded; answer it the same way, never by stopping again. If
 headed "flotilla - the fleet" names dropped balls: message the session it names. A seat `flotilla fleet` shows
 `not running`, retired by Claude Code's daemon, is brought back with its context by `flotilla revive "<name>"`:
 do that before raising a new seat and `flotilla work adopt`, then send it a letter saying what to resume - it runs
-no turn until a message comes.
+no turn until a message comes. A line saying seats run on an older model version is answered with
+`flotilla restart --fleet`, which lists who is free and changes nothing; the seats are restarted only on the person's
+yes, as your post says. A letter asking whether anything of yours still runs in the background comes before such a
+restart: answer the orchestrator with what runs, or that nothing does; if something runs, write again once it has
+ended, for nobody asks you twice.
 
 A Stop block headed "flotilla keep-alive:" names one call: `CronCreate(...)` while you have open work and nothing
 scheduled, so Claude Code does not retire your session and lose its context, or `CronDelete(id=...)` once your work

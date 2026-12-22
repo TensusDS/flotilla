@@ -98,6 +98,17 @@
           }
         ]
       }
+    ],
+    "PostModelSwitch": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/flotilla\" hook model-switch",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }

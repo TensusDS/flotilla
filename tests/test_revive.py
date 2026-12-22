@@ -84,6 +84,47 @@ def test_a_retired_seat_is_respawned_and_seen_alive_again(tmp_path):
                      "that turn's stop also sets its keep-alive."]
 
 
+def test_a_revived_seat_is_recorded_on_the_version_it_came_back_on(tmp_path, monkeypatch):
+    """It runs no turn until it gets a message, so its record would name the version it was retired on."""
+    import datetime as dt
+    from flotilla.core import paths
+    from flotilla.fleet import override, version
+    from flotilla.watch import fired
+    state, sid = paths.state_dir(), "sid-f0654558"
+
+    def retired():
+        override.record_session(state, sid, by="stop", now=dt.datetime(2026, 12, 22, tzinfo=dt.timezone.utc),
+                                model="claude-opus-5-5", version="2.1.353", tasks=False)
+    retired()
+    assert call(tmp_path, World(tmp_path), installed=lambda: "2.1.354")[0]
+    assert override.sessions(state)[sid]["version"] == "2.1.354" and "model" not in override.sessions(state)[sid]
+    retired()
+    assert call(tmp_path, World(tmp_path), installed=lambda: "")[0]   # no answer: nothing is recorded
+    assert override.sessions(state)[sid]["version"] == "2.1.353"
+    retired()
+    fired.record(state, sid, "session-start", root=tmp_path,   # its own start hook spoke: that stands
+                 at=(dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=5)).isoformat(timespec="seconds"))
+    assert call(tmp_path, World(tmp_path), installed=lambda: "2.1.354")[0]
+    assert override.sessions(state)[sid]["version"] == "2.1.353"
+    fired.record(state, sid, "session-start", root=tmp_path, at="2026-12-22T00:00:00+00:00")
+    (version.PROC / "4242").mkdir(parents=True)
+    (version.PROC / "4242" / "exe").symlink_to("/opt/claude/versions/2.1.355")
+
+    def asked():
+        raise AssertionError("`claude --version` was asked though the process says it")
+    assert call(tmp_path, World(tmp_path), installed=asked)[0]
+    assert override.sessions(state)[sid]["version"] == "2.1.355"
+
+
+def test_a_record_that_cannot_be_kept_costs_the_revive_nothing(tmp_path, monkeypatch):
+    from flotilla.fleet import override
+
+    def busy(*args, **kwargs):
+        raise override.Busy("locked")
+    monkeypatch.setattr(override, "record_session", busy)
+    assert call(tmp_path, World(tmp_path), installed=lambda: "2.1.354")[0]
+
+
 def test_the_seats_latest_session_in_this_project_is_the_one_respawned(tmp_path):
     root = tmp_path / "app"
     (root.parent / "app-main-1").mkdir(parents=True)
@@ -300,10 +341,14 @@ def test_the_cli_runs_it(tmp_path, monkeypatch):
     monkeypatch.setattr(project, "roots", lambda root, run=None: [Path(root).resolve()])
     monkeypatch.setattr(reviving, "RESPAWN", world.run)
     monkeypatch.setattr(reviving, "SLEEP", lambda seconds: None)
+    from flotilla.core import paths
+    from flotilla.fleet import override, version
+    monkeypatch.setattr(version, "RUN", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "2.1.354\n", ""))
     out = io.StringIO()
     with redirect_stdout(out):
         code = cli.main(["revive", "main session 1", "--root", str(root)])
     assert code == 0 and out.getvalue().startswith("revived main session 1 (f0654558)")
+    assert override.sessions(paths.state_dir())["sid-f0654558"]["version"] == "2.1.354"   # its process did not say
     with redirect_stdout(io.StringIO()) as again:
         assert cli.main(["revive", "main session 1", "--root", str(root)]) == 2
     assert "is running" in again.getvalue()

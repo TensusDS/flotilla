@@ -23,7 +23,8 @@ STARTED = time.monotonic()
 #: Seconds per external call inside a hook. The calls plus a margin must fit inside the timeouts declared in
 #: hooks/hooks.json, or Claude Code kills the hook before it can say "unknown".
 HOOK_CHECK_TIMEOUT = 3
-EVENTS = ("session-start", "prompt", "stop", "stop-failure", "guard", "permission", "ask", "edit", "pre-compact")
+EVENTS = ("session-start", "prompt", "stop", "stop-failure", "guard", "permission", "ask", "edit", "pre-compact",
+          "model-switch")
 #: What a seat's compaction summary must keep (seat compaction design 3). Claude Code reads a PreCompact hook's stdout
 #: as instructions for the summary (measured on 2.1.329); it is read on every compaction, so it stays short.
 SUMMARY_CHECKLIST = (
@@ -134,6 +135,10 @@ def run_hook(event: str, stdin, out=sys.stdout, *, gather=None, now: dt.datetime
             return 0
     if event == "prompt":   # the same: the keep-alive's window counts from the last real turn
         _turn(payload, now)
+    if event in ("session-start", "stop", "model-switch"):   # the same: all of it is in the payload and environment
+        _runs_on(event, payload, root, now)
+        if event == "model-switch":   # what it printed would be handed to the model: nothing
+            return 0
 
     try:
         if gather is None:
@@ -417,12 +422,6 @@ def _session_start(ctx, payload, out, now) -> int:
     from flotilla.core import paths
     from flotilla.guards.githooks import refresh_link
     refresh_link(paths.state_dir(), CLI)
-    try:   # the model it starts on (measured in the payload on 2.1.325; documented as not always there)
-        from flotilla.fleet import override
-        override.record_session_model(paths.state_dir(), str(payload.get("session_id") or ""),
-                                      payload.get("model"), now=now)
-    except Exception:  # noqa: BLE001 - a hint (fleet model design 5.5), never a reason to fail the start
-        pass
     compact = payload.get("source") == "compact"
     if compact:
         # Even a long peer list or a ledger error must leave room for every selected note.
@@ -432,9 +431,10 @@ def _session_start(ctx, payload, out, now) -> int:
     from flotilla import doctor
     from flotilla.watch import render
     try:
-        checks = doctor.render(doctor.collect(cwd=ctx.root, timeout=HOOK_CHECK_TIMEOUT, setup=False,
-                                              started_in=Path(payload.get("cwd") or ctx.root) if _fresh(payload)
-                                              else ctx.root), quiet=True)
+        found = doctor.collect(cwd=ctx.root, timeout=HOOK_CHECK_TIMEOUT, setup=False,
+                               started_in=Path(payload.get("cwd") or ctx.root) if _fresh(payload) else ctx.root)
+        checks = doctor.render(found, quiet=True)
+        _note_installed(found)
     except Exception as err:  # noqa: BLE001 - say what could not be checked, go on
         checks = [f"could not check this project: {err}"]
     if checks:
@@ -454,8 +454,10 @@ def _session_start(ctx, payload, out, now) -> int:
         print("\n".join(render.lines(mine, now)), file=out)
     fleet_items = ctx.fleet() if ctx.is_orchestrator else []
     if fleet_items:
+        from flotilla.watch import fleet
         print("flotilla - the fleet (you are the orchestrator):", file=out)
         print("\n".join(render.lines(fleet_items, now)), file=out)
+        fleet.told(ctx, fleet_items, now)
     return 0
 
 
@@ -508,9 +510,9 @@ def _prompt(ctx, payload, out, now) -> int:
     from flotilla.core import paths
     from flotilla.core.storage import LocalLogStore
     from flotilla.fleet import lead
-    from flotilla.watch import inbox, render, throttle
+    from flotilla.watch import fleet, inbox, render, throttle
     from flotilla.watch.whose import WAITING
-    blocks, keys, entries = [], [], []
+    blocks, keys, entries, news = [], [], [], []
     current = (ctx.me.name or "") if getattr(ctx, "me", None) is not None else None
     title = lead.due(LocalLogStore(paths.state_dir() / "fleet"), str(payload.get("session_id") or ""),
                      current=current, now=now)
@@ -563,8 +565,11 @@ def _prompt(ctx, payload, out, now) -> int:
                 "additionalContext": "\n".join([note, *blocks, *([model_line] if model_line else [])])}
         print(json.dumps({"hookSpecificOutput": body, **({"systemMessage": shown_line} if shown_line else {})}),
               file=out)
+        fleet.told(ctx, news, now)
         return 0
     said = blocks if throttle.due(state, ctx.session_id, throttle.digest(keys) if keys else "", now) else []
+    if said:
+        fleet.told(ctx, news, now)
     if not shown_line and not model_line:
         if said:
             print("\n".join(said), file=out)
@@ -688,6 +693,40 @@ def _turn(payload: dict, now: dt.datetime | None) -> None:
                               now or dt.datetime.now(dt.timezone.utc))
     except Exception as err:  # noqa: BLE001 - a record that cannot be kept costs the prompt nothing
         print(f"flotilla: the start of this turn could not be recorded: {err}", file=sys.stderr)
+
+
+def _runs_on(event: str, payload: dict, root: Path, now: dt.datetime | None) -> None:
+    """Record what the session runs on (model version design, part 1): the model Claude Code names - at a start not
+    always, at a turn's end since 2.1.345 - its Claude Code version, and at a turn's end whether background tasks
+    still run. A payload without the task list means the tasks are not known, not that there are none. A turn's end
+    that could not be recorded leaves a trace of its own: what an earlier turn left must not make a seat look free."""
+    try:
+        from flotilla.core import paths
+        from flotilla.fleet import override, version
+        told = {"version": version.of_session()}
+        if event == "stop":
+            tasks = payload.get("background_tasks")
+            told["tasks"] = bool(tasks) if isinstance(tasks, list) else None
+        by = {"session-start": "start", "stop": "stop", "model-switch": "switch"}[event]
+        override.record_session(paths.state_dir(), str(payload.get("session_id") or ""), by=by,
+                                now=now or dt.datetime.now(dt.timezone.utc),
+                                model=payload.get("to_model" if event == "model-switch" else "model"), **told)
+    except Exception as err:  # noqa: BLE001 - a record that cannot be kept costs the hook nothing
+        print(f"flotilla: what this session runs on could not be recorded: {err}", file=sys.stderr)
+        if event == "stop":
+            _trace("stop-unrecorded", payload, root, now)
+
+
+def _note_installed(findings) -> None:
+    """The start's check has just asked `claude --version`: its answer is kept for the hooks that must not ask."""
+    try:
+        from flotilla.core import paths
+        from flotilla.fleet import override
+        for item in findings:
+            if item.check == "claude":   # its detail is the version alone when the check found one
+                override.note_installed(paths.state_dir(), item.detail)
+    except Exception as err:  # noqa: BLE001 - a record that cannot be kept costs the start nothing
+        print(f"flotilla: the installed Claude Code version could not be recorded: {err}", file=sys.stderr)
 
 
 def _limit(event: str, payload: dict, now: dt.datetime | None) -> None:

@@ -21,7 +21,7 @@ def build_parser() -> argparse.ArgumentParser:
     doctor.add_argument("--quiet", action="store_true", help="print only what needs attention")
     hook = sub.add_parser("hook", help="entry point for Claude Code hooks")
     hook.add_argument("event", choices=["session-start", "prompt", "stop", "stop-failure", "guard", "permission",
-                                        "ask", "edit", "pre-compact"])
+                                        "ask", "edit", "pre-compact", "model-switch"])
     onboard = sub.add_parser("onboard", help="measure, detect, ask and write the project profile")
     actions = onboard.add_subparsers(dest="action", required=True)
     actions.add_parser("machine", help="measure this machine into the state directory")
@@ -283,6 +283,20 @@ def build_parser() -> argparse.ArgumentParser:
                                             "(`claude respawn`)")
     revive_.add_argument("name")
     revive_.add_argument("--root", default=".")
+    restart_ = sub.add_parser("restart", help="move seats left on an older Claude Code to the installed one, each with "
+                                              "its context (`claude respawn`); only a seat a restart cuts nothing of")
+    restart_.add_argument("name", nargs="?", default=None, help="one seat")
+    restart_.add_argument("--fleet", action="store_true",
+                          help="every seat on an older Claude Code: lists them as free or busy, and changes nothing")
+    restart_.add_argument("--yes", action="store_true",
+                          help="with --fleet: the person said yes - restart the free ones, leave the busy ones")
+    restart_.add_argument("--no", action="store_true",
+                          help="with --fleet: the person said no to the installed version - the watch says nothing of it "
+                               "until another is installed")
+    restart_.add_argument("--asked", action="store_true",
+                          help="with one seat's name: the seat was asked by letter and answered that nothing of its "
+                               "runs in the background; lifts only what its hooks did not record")
+    restart_.add_argument("--root", default=".")
     fleet_ = sub.add_parser("fleet", help="the fleet's sessions, their trees and their work; `down` retires them")
     fleet_.add_argument("action", nargs="?", choices=["down", "clean", "size", "model"],
                         help="down: retire every seat but your own; clean: remove trees and branches whose work is "
@@ -295,7 +309,7 @@ def build_parser() -> argparse.ArgumentParser:
                         help="with model: mute the note that the fleet's work runs on another model - the person's "
                              "own move; it ends early when that model changes")
     fleet_.add_argument("--running", default=None, metavar="NAME",
-                        help="with model: the model the calling session runs on (the orchestrator says it at start)")
+                        help="with model: the model the calling session runs on (its next hook records it anyway)")
     fleet_.add_argument("--tasks", type=int, default=None, metavar="N", help="with size: tasks you named")
     fleet_.add_argument("--tasks-file", default=None, metavar="PATH", help="with size: those tasks, one per line")
     fleet_.add_argument("--json", action="store_true", help="with size: the recommendation as JSON")
@@ -493,7 +507,7 @@ def _dispatch(args) -> int:
     if args.command in ("work", "tree", "receipt", "events", "status", "brief", "metrics"):
         from flotilla.ledger.commands import run_ledger_command
         return run_ledger_command(args)
-    if args.command in ("spawn", "retire", "revive", "fleet", "helper"):
+    if args.command in ("spawn", "retire", "revive", "restart", "fleet", "helper"):
         from flotilla.fleet.commands import run_fleet_command
         return run_fleet_command(args)
     if args.command == "lane":

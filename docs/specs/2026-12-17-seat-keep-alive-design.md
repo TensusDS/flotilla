@@ -22,7 +22,8 @@ not, a letter sent to a retired seat is never read, and `flotilla fleet` says on
   see whether a seat holds a keep-alive task, and tell one from the seat's own tasks by its prompt.
 - **`claude agents --json --all` keeps stopped sessions**, with their short `id`, `name` and `sessionId` and no
   `pid`. A retired seat can be found by name and matched to its `bg retire <id>` line in the daemon log.
-- **Session-scoped tasks are in memory only**: a respawned session starts with none.
+- **Session-scoped tasks are in memory only**: a respawned session starts with none. (Corrected 2026-12-22: on
+  2.1.354 a task survives `claude respawn`, of a running session and of one stopped with `claude stop`.)
 - **A task due days ahead counts too**: a probe holding a one-shot task due six days later, raised 2026-12-17
   18:17 UTC, was still alive and unretired at 03:07 UTC the next day, 8 h 50 m on, while the daemon kept running.
   The horizon stays a constant that a later measurement can change in one place.

@@ -36,6 +36,8 @@ def run_watch_command(args, *, gather=None, now: dt.datetime | None = None, slee
         # why a seat is gone is said in a single look, not on each poll of a `--wait`
         gather = lambda root, sid: context.gather(root, sid, census_timeout=context.COMMAND_CENSUS_TIMEOUT,  # noqa: E731
                                                   held_seats=True, gone_reasons=not wait)
+    interval = getattr(args, "interval", 20.0) or 20.0
+    gather = _asking(gather, every=max(1, round(VERSION_EVERY / interval)))
     from flotilla.watch import render
     ctx = gather(root, "")
     problems = _problems(ctx)
@@ -44,7 +46,7 @@ def run_watch_command(args, *, gather=None, now: dt.datetime | None = None, slee
         return 2
     confirm = getattr(args, "confirm", 5.0)
     if wait:
-        return _wait(root, gather, ctx, wait, getattr(args, "interval", 20.0) or 20.0, now, sleep, clock, confirm)
+        return _wait(root, gather, ctx, wait, interval, now, sleep, clock, confirm)
     items = _confirmed(ctx.fleet(), root, gather, confirm, sleep)
     if items is None:
         print("census: could not be asked for the second sample")
@@ -55,6 +57,7 @@ def run_watch_command(args, *, gather=None, now: dt.datetime | None = None, slee
     if not items and not entries:
         print("attention: none")
         return 0
+    from flotilla.watch import fleet
     moment = now or dt.datetime.now(dt.timezone.utc)
     print("attention:")
     if entries:   # the person's queue as `flotilla inbox` counts it, never one kind of item (final review, I5)
@@ -64,7 +67,36 @@ def run_watch_command(args, *, gather=None, now: dt.datetime | None = None, slee
     rest = [item for item in items if not inbox.covers(item)]
     if rest:
         print("\n".join(render.sections(rest, moment)))
+        fleet.told(ctx, rest, moment)
     return 1
+
+
+#: Seconds between two asks of `claude --version` while a `--wait` polls: an update shows within minutes, and a look
+#: costs no process of its own.
+VERSION_EVERY = 300
+
+
+def _ask_version() -> None:
+    """Note the installed Claude Code version, which says who an update left behind (model version design, part 4). No
+    answer, or a record that cannot be written, leaves the one noted before."""
+    from flotilla.core import paths
+    from flotilla.fleet import override, version
+    try:
+        override.note_installed(paths.state_dir(), version.installed())
+    except (override.Busy, OSError):
+        pass
+
+
+def _asking(gather, every: int):
+    """`gather`, asking for the installed version before the first look and every `every` looks after it."""
+    import itertools
+    looks = itertools.count()
+
+    def look(root, sid):
+        if next(looks) % every == 0:
+            _ask_version()
+        return gather(root, sid)
+    return look
 
 
 def _key(item) -> tuple:
@@ -108,7 +140,7 @@ def _wait(root, gather, ctx, seconds, interval, now, sleep, clock, confirm=5.0) 
     """Block until an attention item appears that was not there at the start. What was there does not wake it,
     so a standing item cannot turn the wait into a loop. A census that misses a look is asked again at the next one;
     CENSUS_MISSES in a row, or a ledger that cannot be read, end the wait with 2."""
-    from flotilla.watch import render
+    from flotilla.watch import fleet, render
     seen = {_key(item) for item in ctx.fleet()}
     deadline = clock() + seconds
     misses, last = 0, []
@@ -144,7 +176,9 @@ def _wait(root, gather, ctx, seconds, interval, now, sleep, clock, confirm=5.0) 
         if new:
             print(f"census: {len(ctx.live)} live session(s)")
             print("attention (new):")
-            print("\n".join(render.lines(new, now or dt.datetime.now(dt.timezone.utc), limit=10_000)))
+            moment = now or dt.datetime.now(dt.timezone.utc)
+            print("\n".join(render.lines(new, moment, limit=10_000)))
+            fleet.told(ctx, new, moment)
             return 0   # the news is in the output; a wake is not a failure (alpha orchestrator, 0.7.16)
     if misses:   # its last looks saw nothing at all: that is "could not ask", never "nothing new" (review of 406a533)
         print("\n".join(last))

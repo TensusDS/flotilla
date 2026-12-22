@@ -8,6 +8,23 @@ something through, B a bug a user meets, P polish, tests or docs), or `open, des
 run). A later triage re-checks only items whose named files changed since that version. An item that is done -
 fixed by a release, or found fixed - leaves its section for **Done** at the bottom, one line with the version.
 
+## From the work on model versions (2026-12-22, issue #17, branch feat/model-version)
+
+- **`flotilla fleet` names another session to attach to when two carry a seat's name** (second review): the marks on
+  the line are the seat's own session's, but the `claude attach` id still comes from the first session of that name
+  on the machine. *(checked 2026-12-22 on 0.36.0: still [P] - flotilla/fleet/commands.py:630)*
+- **Where a session's process cannot be read (macOS, another kind of install), a restarted seat whose start hook could
+  not write its record keeps its old version there**, until its next turn ends, and could be restarted once more
+  (fourth review; needs that hook failure). *(checked 2026-12-22 on 0.36.0: still [P] -
+  flotilla/fleet/restart.py `_nothing_runs`)*
+- **The note that the fleet's work runs on another model reads the raw record** (fourth review): for an orchestrator
+  Claude Code moved to a new version by itself, it can name the model of the process before, while the line above it
+  says the model is not known. *(checked 2026-12-22 on 0.36.0: still [P] - flotilla/fleet/override.py `current`)*
+- **After a yes to an earlier version, the first `flotilla restart "<seat>"` is refused once** (second review), with
+  the reason and what to do; the same command run again goes through. A dropped yes could be told apart from a yes
+  never given, and the person asked in one step. *(checked 2026-12-22 on 0.36.0: still [P] -
+  flotilla/fleet/restart.py:445)*
+
 ## From the reviews of the seat keep-alive (2026-12-17, branch feat/seat-keepalive)
 
 - **The lead records `gone.places_of` reads come from the machine-wide store** (third review of a056ca0): the
@@ -1256,6 +1273,8 @@ Each is a limitation README states today, judged fixable in principle; none is p
 
 ## Done
 
+- Whether `SessionStart` runs on `claude respawn`: it does, with the source `resume` and no model (measured on Claude
+  Code 2.1.354); what `flotilla restart` and `revive` record themselves covers the second before it (0.36.0).
 - Adopted work follows its heir to its home tree when the gone seat's tree no longer holds the branch, so the
   collector no longer reads the live heir as working there (alpha item 22) (0.31.1).
 - `work show` and the reader's letter name the base a rebase moved the work onto, and the one it moved from; the
