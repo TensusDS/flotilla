@@ -1,0 +1,136 @@
+# Seats on an old model version: seeing them, and moving the fleet over (issue #17)
+
+## The problem
+
+The profile names a model family (`[fleet] model = "opus"`), and every seat is launched with `--model opus`. Claude
+Code decides which version that is, and the answer changes with its own updates: from 2.1.354 on, `opus` is Opus
+5.6. A seat learns of it only when its process starts again. So after a release a fleet runs on two versions at once,
+for days, while `flotilla fleet` shows `model opus` for every seat. The keep-alive (0.35.0) keeps seats with open
+work from being retired, which was the way they used to come back on the new version.
+
+## What was measured (Claude Code 2.1.354, Linux, 2026-12-22)
+
+- **A restarted seat takes the new version.** A reviewer seat raised with `--model opus` answered on Opus 5.5 under
+  2.1.353, was retired by the daemon, and after `claude respawn` answered on Opus 5.6 with its context.
+- **`claude respawn <short id>` works on a running session**: 1.5 s, the same short id, name and `sessionId`, a new
+  pid and `startedAt`.
+- **Scheduled tasks survive it**, on a running session and on one stopped with `claude stop`: `CronList` lists the
+  same task id afterwards. (On 2.1.350-2.1.351 a respawned session was seen to start with none.)
+- **A restart in the middle of a turn cuts it.** The running command is killed and the turn does not go on; the
+  session stands idle with the state `blocked`.
+- **The `Stop` hook's input names the model in use** (`"model": "claude-haiku-5-5"`), and lists `background_tasks`
+  and `session_crons`. `SessionStart` named no model in the same run.
+- **A hook can tell its session's Claude Code version**: `AI_AGENT=claude-code_2-1-354_harness` and
+  `CLAUDE_CODE_EXECPATH=<...>/versions/2.1.354` are in its environment.
+- After an update Claude Code moves some idle background sessions over by itself; its log then said `respawned 1/4
+  stale workers, 3 refused`, with no reason given. flotilla does not count on it.
+
+## The person's rulings (2026-12-22)
+
+- `flotilla fleet` shows the real version and marks the seats left behind; the design below is approved.
+- **The fleet is restarted only on the person's yes.** When new model versions are noticed - by the orchestrator, or
+  by the person who tells it when flotilla did not pick them up - the seats left behind are checked for unfinished
+  work, and the orchestrator reports to the person. On an answer such as "yes, update the fleet", and where there is
+  no unfinished work, the orchestrator restarts the fleet by itself.
+- Moving to another model family stays the person's choice, by name (decision 252).
+
+## Part 1: what a session runs on, recorded
+
+The record of a session's model (`override.json`, `sessions`) is kept by three hooks:
+
+- `SessionStart`, as today, when the input names a model;
+- `Stop`: the model in use, the session's Claude Code version, and whether background tasks were still running;
+- `PostModelSwitch` (new; Claude Code 2.1.251, below our floor): the model switched to.
+
+What a hook says replaces what the session said of itself (`fleet model --running`): the hook reads it from Claude
+Code. The file is written only when something in the record changed, since every seat's every turn passes here. This
+is also the fix for #7: the note compares the model in use now, not the one recorded at the start.
+
+## Part 2: who is behind
+
+Two separate facts, never mixed:
+
+- **older**: the seat's recorded Claude Code version is lower than the installed one (`claude --version`);
+- **behind**: the seat is older, it was raised on an alias, and a session of the same family recorded on the
+  installed version runs on a higher model version. That model is what a restart is expected to give.
+
+flotilla keeps no table of versions: it would be wrong after every release. The first session to answer on the new
+Claude Code is the evidence. A seat raised on a full id (`claude-opus-5-5`) asked for that version and is never
+behind. A seat on the installed version is never behind, whatever model it runs on: a restart would change nothing.
+What cannot be read (no record, an id of no known shape, no answer from `claude --version`) marks nobody.
+
+`flotilla fleet`:
+
+```
+<project>-main session 57  (main)  alive, model opus (claude-opus-5-6)
+<project>-main session 55  (main)  alive, model opus (claude-opus-5-5), behind: a restart gives claude-opus-5-6
+<project>-sender 26  (sender)  alive, model opus (claude-opus-5-5), started on Claude Code 2.1.353 (2.1.354 is installed)
+```
+
+The third form is a seat that is older while nobody has answered on the new version yet.
+
+## Part 3: `flotilla restart`
+
+The orchestrator's move, or the person's; another seat is refused, as `revive` refuses it.
+
+- `flotilla restart --fleet` changes nothing: it lists every older seat as free or busy, and what a busy one is busy
+  with. This is the check for unfinished work. No seat is asked by letter: a letter wakes it, and it would re-read
+  its whole context to say it is idle.
+- `flotilla restart --fleet --yes` restarts the free ones, one after another, and names the busy ones as left.
+- `flotilla restart "<name>"` restarts one seat, under the same check.
+
+**Free** means a restart cuts nothing: the census shows the session idle; its last recorded turn ended, with no
+background task running; it holds and awaits no lane booking; none of its permission questions waits. An open ledger
+row does not make a seat busy, because the seat keeps its context, tree and rows. Whatever cannot be told counts as
+busy, and the line says what could not be told. The check is made again right before each restart; a turn that starts
+in the moment between is cut, and that gap is accepted.
+
+The restart is `claude respawn <short id>`, then the census until it shows the same session with a new process, as
+`revive` waits. A seat that does not come back stops the pass: the rest are not touched, and the report says so. No
+letter follows: a free seat was waiting, and still is.
+
+When nothing is older, the command says so and names the installed version. A model the person has heard of may need
+a newer Claude Code than the one installed; `claude update` is theirs to run.
+
+An interactive session (the person's own, the orchestrator's among them) is never restarted; the report names it for
+the person. Neither is the session that runs the command: it would cut its own turn.
+
+## Part 4: the orchestrator's part
+
+- **An item, once per update**: when a seat is behind, `flotilla watch` names an item with the seats, the version
+  they run on and the one a restart gives. It is one item per project and installed version, so it does not return at
+  every turn or for every seat.
+- **The post says what to do with it, and with the person's own word that a new model is out**: run
+  `flotilla restart --fleet`, tell the person who is free and who is busy, ask once (AskUserQuestion), and only on
+  their yes run it with `--yes`.
+- **The yes covers this update.** The seats left busy are recorded with the version. When one of them is free,
+  `watch` names it and the orchestrator restarts it without asking again. The record goes when no older seat is left,
+  or when another version is installed.
+
+What a restart costs is said with the list: a model has a prompt cache of its own, so the next turn on the new version
+reads the seat's context uncached. A seat idle for longer than the cache lives pays that anyway.
+
+## Not built
+
+- Restarting without the person's yes, and a setting for it.
+- Updating Claude Code.
+- Codex workers: their model and restarts are the Codex branch's.
+
+## Builder's calls
+
+- The yes is asked for by the orchestrator's post, not enforced by a guard: a restart of a free seat loses nothing,
+  and the guarded moves are those that ship, spend or delete.
+- `--fleet` takes the older seats, not only those behind: when the person knows of a new version before any session
+  has answered on it, there is no evidence yet, and the yes is for the update.
+
+## Tests
+
+- The record: `Stop` replaces the start's model and the session's own word; an unchanged record is not written; a
+  payload with no model leaves the record be; `PostModelSwitch` ends the #7 note at the next prompt.
+- Behind: older with evidence; older without; the same version on another model; a full id; another family's
+  evidence; evidence lower than the seat's; ids of unknown shape; no `claude --version`.
+- Free: each reason to be busy alone makes the seat busy; each unknown does too; an open row does not.
+- Restart: nothing happens without `--yes`; busy seats are left and recorded; the order of check, respawn and wait; a
+  seat that does not come back stops the pass; the caller and interactive sessions are never restarted; another
+  seat's call is refused.
+- The item: once per installed version; again for a left seat that became free; gone when no older seat is left.
