@@ -154,10 +154,15 @@ the person. Neither is the session that runs the command: it would cut its own t
 What a restart costs is said with the list: a model has a prompt cache of its own, so the next turn on the new version
 reads the seat's context uncached. A seat idle for longer than the cache lives pays that anyway.
 
-**After the second review.** A version read from the process is never joined to a model recorded before that process
-started: Claude Code moves some idle sessions over by itself, and such a pair would say that the alias still gives the
-old model, and hide the whole fleet's mark. A restart records that nothing runs in the background of the new process
-(the seat was free, so nothing was handed over); that is what makes the letter a matter of once per seat.
+**After the second and third reviews.** Where the version is read from the process, a model recorded before that
+process started (`at` against the census's `startedAt`) is no evidence of what an alias gives on that version: Claude
+Code moves some idle sessions over by itself, and such a pair would say that the alias still gives the old model, and
+hide the whole fleet's mark. It still counts for the seat's own mark, as the last word on it: a session started by
+`claude respawn` names no model, and the hooks of 0.35.1 recorded one only at a start that did, so a fleet revived once
+would otherwise not be seen as behind. A seat whose alias had already risen at that respawn is then marked wrongly; that
+costs one needless question. (On this machine `startedAt` was never earlier than the start of the process, over 7 live
+sessions.) A restart records that nothing runs in the background of the new process (the seat was free, so nothing was
+handed over), unless a turn has ended since; that is what makes the letter a matter of once per seat.
 
 **The live check.** Two background Haiku sessions as the seats of a scratch fleet, the branch's hooks and commands, a
 state directory of its own; the older version was written into the records by hand. The idle seat was listed as free

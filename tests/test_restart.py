@@ -623,6 +623,72 @@ def test_a_seat_claude_code_moved_over_by_itself_does_not_hide_the_others(tmp_pa
     assert world.look().seat(ONE).gives == "claude-opus-5-6"
 
 
+def test_a_fleet_revived_since_its_models_were_told_is_still_behind(tmp_path):
+    """A session started by `claude respawn` names no model, so the one told before is the last word on it."""
+    world = World(tmp_path, ONE, "main session 2")
+    for sid in ("sid-1", "sid-2"):
+        world.forget(sid, on=OLD)
+        world.change(sid, started_at_ms=int((NOW + dt.timedelta(hours=1)).timestamp() * 1000))
+    override.record_session(paths.state_dir(), "sid-person", by="stop", now=NOW, model="claude-opus-5-6", version=NEW)
+    override.note_installed(paths.state_dir(), NEW)
+    _, behind, _ = restarting.watched(world.ledger, world.live, places=lambda: gone.Places(roots=(world.root,)))
+    assert [(seat.name, seat.gives) for seat in behind] == [(ONE, "claude-opus-5-6"),
+                                                            ("main session 2", "claude-opus-5-6")]
+    assert "model opus (last known claude-opus-5-5), Claude Code 2.1.353" in "\n".join(
+        restarting.listing(world.look()))
+
+
+def test_a_start_hook_that_could_not_write_leaves_no_old_model_beside_the_new_version(tmp_path):
+    world = World(tmp_path, ONE)
+    world.forget("sid-1", on=OLD)
+    world.process(1101, NEW)
+    run, later = world.run, (dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=5)).isoformat(timespec="seconds")
+
+    def respawn(cmd, **kwargs):
+        world.trace("sid-1", "session-start", later)   # it ran, and the record stayed locked
+        return run(cmd, **kwargs)
+    world.run = respawn
+    assert world.one(ONE, asked=True)[0]
+    found = override.sessions(paths.state_dir())["sid-1"]
+    assert found["version"] == NEW and found["tasks"] is False and "model" not in found
+
+
+def test_a_turn_that_ends_while_the_restart_waits_for_the_record_is_not_overwritten(tmp_path, monkeypatch):
+    import contextlib
+    world, edits, bare = World(tmp_path, ONE), [], override._edit
+    world.forget("sid-1", on=OLD)
+
+    @contextlib.contextmanager
+    def edit(state):
+        with bare(state) as data:
+            edits.append(1)
+            if len(edits) == 2:   # the version is recorded; now the tasks are to be
+                for event in ("stop", "stop-unrecorded"):
+                    world.trace("sid-1", event, dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"))
+            yield data
+    monkeypatch.setattr(override, "_edit", edit)
+    assert world.one(ONE, asked=True)[0] and len(edits) >= 2
+    assert "tasks" not in override.sessions(paths.state_dir())["sid-1"]
+    assert "stop-unrecorded" in fired.read(paths.state_dir(), "sid-1")   # that turn's, not the one asked about
+
+
+def test_a_seat_asked_because_a_stop_was_not_recorded_is_asked_once(tmp_path):
+    world = World(tmp_path, ONE)
+    world.trace("sid-1", "stop-unrecorded", "2026-12-22T11:05:00+00:00")
+    assert world.one(ONE, asked=True)[0]
+    assert world.look(installed="2.1.355").seat(ONE).why == ()
+
+
+def test_a_record_that_stays_locked_costs_the_restart_nothing(tmp_path, monkeypatch):
+    world = World(tmp_path, ONE)
+
+    def busy(*args, **kwargs):
+        raise override.Busy("locked")
+    monkeypatch.setattr(override, "record_session", busy)
+    ok, out = world.one(ONE)
+    assert ok and f"restarted {ONE}" in out
+
+
 NOT_LIFTED = {name: found for name, found in BUSY.items() if found[1] != "whether it runs background tasks was not "
                                                                          "recorded"}
 

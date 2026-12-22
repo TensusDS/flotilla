@@ -221,7 +221,7 @@ def may(caller_post: str | None) -> None:
 
 
 def _described(seat: Seat) -> str:
-    running = seat.record.get("model") or "not known"
+    running = ("last known " if seat.record.get("earlier") else "") + (seat.record.get("model") or "not known")
     gives = f"; a restart is expected to give {seat.gives}" if seat.gives else ""
     on = seat.record.get("version") or "not known"
     return f"model {seat.raised or 'unknown'} ({running}), Claude Code {on}{gives}"
@@ -321,8 +321,7 @@ def _respawned(seat: Seat, installed: str, *, census, run, wait: float, poll: fl
         return (f"ran `claude respawn {short}`, but after {wait:g} s the census shows no new process of it: {seen}; "
                 "`flotilla fleet` says how it stands"), ""
     on = reviving.came_back(back, lambda: installed, since=since)
-    if _ended(back) == ended:   # a turn that ended since has recorded its own
-        _nothing_runs(back)
+    _nothing_runs(back, on, ended)
     return "", on
 
 
@@ -332,14 +331,21 @@ def _ended(session) -> str:
     return fired.read(paths.state_dir(), session.session_id).get("stop", "")
 
 
-def _nothing_runs(session) -> None:
+def _nothing_runs(session, on: str, ended: str) -> None:
     """A free seat hands nothing over to its new process, so no background task runs there. Recorded, or a seat that
-    was asked by letter would be asked again at the next update."""
+    was asked by letter would be asked again at the next update. A turn that ended since, later than `ended`, has
+    recorded its own. The version goes with it where none is recorded (the start hook ran and could not write): the
+    record's new time would make a model told before look told since."""
+    from flotilla.watch import fired
+    state, sid = paths.state_dir(), session.session_id
+    told = {} if "version" in override.sessions(state).get(sid, {}) else {"version": on}
     try:
-        override.record_session(paths.state_dir(), session.session_id, by="start", tasks=False,
-                                now=dt.datetime.now(dt.timezone.utc))
+        override.record_session(state, sid, by="start", tasks=False, now=dt.datetime.now(dt.timezone.utc),
+                                still=lambda: _ended(session) == ended, **told)
     except (override.Busy, OSError):   # its next turn records it
-        pass
+        return
+    if _ended(session) == ended:
+        fired.forget(state, sid, "stop-unrecorded")
 
 
 def _keep(ledger, installed: str, left, say) -> None:

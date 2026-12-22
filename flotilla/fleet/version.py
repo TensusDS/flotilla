@@ -61,14 +61,13 @@ def _told_since(session, record: dict) -> bool:
 
 def known(session, record: dict) -> dict:
     """A live session's record, with the version its process names where its hooks recorded none. A model told before
-    that process started stays out: Claude Code moves some idle sessions to a new version by itself, and the old
-    model beside the new version would say, wrongly, what an alias gives there."""
+    that process started is marked `earlier`: a revived session names none, so it is the last word on the seat's own
+    model, but it says nothing of what an alias gives on the version of this process."""
     found = "" if "version" in record else of_process(session.pid)
     if not found:
         return record
-    kept = record if _told_since(session, record) else \
-        {key: value for key, value in record.items() if key not in ("model", "by")}
-    return {**kept, "version": found}
+    earlier = {"earlier": True} if "model" in record and not _told_since(session, record) else {}
+    return {**record, "version": found, **earlier}
 
 
 def number(version) -> tuple[int, ...] | None:
@@ -132,7 +131,7 @@ def gives(raised: str, record: dict, installed: str, sessions: dict[str, dict], 
         return ""
 
     def answered(item: dict):
-        found = model(item.get("model")) if item.get("version") == installed else None
+        found = model(item.get("model")) if item.get("version") == installed and not item.get("earlier") else None
         return found[1] if found and found[0] == mine[0] else None
     own = [item for on, item in seats if _alias_of(on, mine[0]) and answered(item)]
     found = max(own, key=lambda item: item.get("at", ""), default=None) or \

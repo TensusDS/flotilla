@@ -152,12 +152,13 @@ def _merged(old: dict, *, by: str, model: str, version, tasks) -> dict:
 
 
 def record_session(state: Path, session_id: str, *, by: str, now: dt.datetime, model=None, version=KEEP,
-                   tasks=KEEP) -> None:
+                   tasks=KEEP, still=None) -> None:
     """What a session last told of itself: the model it runs on, its Claude Code version, and whether background
     tasks ran when its last turn ended. The latest wins, so a switch back clears the note (re-review of 781fde3:
     keeping both left a switched-back orchestrator noted for life); `by` says which told the model: `start` (or a
     resume, `/clear` or compaction), `stop`, `switch`, or `word`, the session's own. Every turn of every seat passes
-    here, so a record that would not change takes no lock and writes nothing."""
+    here, so a record that would not change takes no lock and writes nothing. `still` is asked under the lock: when it
+    says no, what the caller knew is out of date, and nothing is written."""
     if not session_id:
         return
 
@@ -170,7 +171,7 @@ def record_session(state: Path, session_id: str, *, by: str, now: dt.datetime, m
     with _edit(state) as data:
         sessions = _table(data, "sessions")
         new = changed(sessions)
-        if new is None:   # another hook of the same session was first
+        if new is None or (still is not None and not still()):   # another hook of the same session was first
             return
         sessions[session_id] = {**new, "at": now.isoformat(timespec="seconds")}
         if len(sessions) > KEPT_SESSIONS:

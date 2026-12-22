@@ -193,6 +193,19 @@ def test_a_seat_nothing_was_recorded_of_is_marked_by_its_process(fleet, monkeypa
     assert line().endswith("model opus, compacts near 200k, started on Claude Code 2.1.353 (2.1.354 is installed)")
 
 
+def test_a_model_told_under_an_earlier_process_marks_the_seat_and_is_not_shown_as_what_it_runs(fleet, monkeypatch,
+                                                                                              tmp_path):
+    line, told, seat, asked = fleet
+    monkeypatch.setattr(version, "PROC", tmp_path / "proc")
+    (tmp_path / "proc" / "77").mkdir(parents=True)
+    (tmp_path / "proc" / "77" / "exe").symlink_to("/opt/claude/versions/2.1.353")
+    told(seat, "claude-opus-5-5", "")   # a release that recorded no version
+    told("sid-another", "claude-opus-5-6", NEW)
+    line.sessions[0] = dataclasses.replace(line.sessions[0], pid=77,
+                                           started_at_ms=int(NOW.timestamp() * 1000) + 3_600_000)   # revived since
+    assert line().endswith("model opus, compacts near 200k, behind: a restart gives claude-opus-5-6")
+
+
 def test_a_seat_is_marked_by_its_own_session_not_by_a_namesake_elsewhere(fleet):
     """The census is machine-wide, and another project's seat of the same name may come first in it."""
     line, told, seat, asked = fleet

@@ -33,6 +33,14 @@ def read(state_dir: Path, session_id: str) -> dict[str, str]:
     return events
 
 
+def forget(state_dir: Path, session_id: str, event: str) -> None:
+    """Take one event's record away: what it told is settled."""
+    try:
+        (_dir(state_dir, session_id) / f"{SAFE.sub('_', event)}.at").unlink()
+    except OSError:
+        return
+
+
 def record(state_dir: Path, session_id: str, event: str, *, root: Path, at: str) -> None:
     """One file per session and event, replaced whole: two hooks of one session firing at once never read and
     rewrite each other's record."""

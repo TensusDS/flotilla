@@ -599,7 +599,7 @@ def _runs_on(ledger, view: list[dict], sessions: list | None):
 
     def said(item: dict) -> tuple[str, str]:
         record, raised = known.get(item["name"], {}), item.get("model") or ""
-        running = record.get("model", "")
+        running = "" if record.get("earlier") else record.get("model", "")
         shown = f" ({running})" if running and running.lower() != raised.lower() else ""
         gives = version.gives(raised, record, installed, records, evidence)
         if gives:
