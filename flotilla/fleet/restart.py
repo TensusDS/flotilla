@@ -267,9 +267,9 @@ def _headline(found: Look) -> str:
 def declined(ledger, installed: str, *, now: dt.datetime) -> str:
     """`flotilla restart --fleet --no`: the person was asked, and does not want this version now."""
     override.note_update(paths.state_dir(), ledger.repo_key, installed, override.NO, now=now)
-    return (f"noted: the person does not want the fleet moved to Claude Code {installed}. `flotilla watch` says nothing "
-            "of it until another version is installed; `flotilla restart --fleet` still lists the seats, and `--yes` "
-            "replaces the no")
+    return (f"noted: the person does not want the fleet moved to Claude Code {installed}. `flotilla watch` says "
+            "nothing of it until another version is installed; `flotilla restart --fleet` still lists the seats, and "
+            "`--yes` replaces the no")
 
 
 def listing(found: Look, passed: dict | None = None) -> list[str]:
