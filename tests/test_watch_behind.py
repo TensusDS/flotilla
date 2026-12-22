@@ -67,6 +67,15 @@ def test_seats_behind_are_one_item_per_installed_version(world):
     assert keys(world) == [("behind", "2.1.360")]
 
 
+def test_a_model_told_under_an_earlier_process_is_said_to_be_the_last_known(world):
+    from types import SimpleNamespace
+    from flotilla.watch.fleet import behind_items
+    seats = [SimpleNamespace(name=name, gives="claude-opus-5-6", record={"model": "claude-opus-5-5", **more})
+             for name, more in (("main session 1", {}), ("main session 2", {"earlier": True}))]
+    assert "1 seat(s) run on claude-opus-5-5, and" in behind_items("2.1.354", seats[:1], [])[0].text
+    assert "2 seat(s) were last known on claude-opus-5-5, and" in behind_items("2.1.354", seats, [])[0].text
+
+
 def test_the_command_to_run_is_seen_however_many_seats_there_are(world):
     for number in range(3, 20):
         world.seat(f"main session {number}", number, model=f"claude-opus-4-{number}[1m]")

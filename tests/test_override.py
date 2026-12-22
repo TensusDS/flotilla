@@ -1,5 +1,6 @@
 """The fleet's work on a model other than its default, noticed (fleet model design 5.5, plan release 4)."""
 
+import dataclasses
 import datetime as dt
 import io
 import json
@@ -194,6 +195,13 @@ def test_the_fleets_model_is_shown_with_what_the_orchestrator_runs_on_or_that_it
     override.record_session_model(tmp_path / "state", "sid-lead", "claude-opus-5-6", now=NOW)
     code, out = run_cli("fleet", "model", "--root", str(root))
     assert code == 0 and out.splitlines()[1:] == ["app-orchestrator 1 runs on claude-opus-5-6"]
+    monkeypatch.setattr("flotilla.fleet.version.PROC", tmp_path / "proc")   # its process started since, on a version
+    (tmp_path / "proc" / "77").mkdir(parents=True)                          # no hook recorded
+    (tmp_path / "proc" / "77" / "exe").symlink_to("/opt/claude/versions/2.1.354")
+    moved = dataclasses.replace(lead, pid=77, started_at_ms=int(NOW.timestamp() * 1000) + 3_600_000)
+    monkeypatch.setattr("flotilla.fleet.commands.census", lambda: [moved, seat])
+    code, out = run_cli("fleet", "model", "--root", str(root))
+    assert code == 0 and "app-orchestrator 1: the model it runs on is not known" in out
 
 
 def test_the_mute_names_what_it_mutes_and_needs_something_to_mute(tmp_path, monkeypatch):

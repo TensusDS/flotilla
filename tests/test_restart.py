@@ -638,9 +638,11 @@ def test_a_fleet_revived_since_its_models_were_told_is_still_behind(tmp_path):
         restarting.listing(world.look()))
 
 
-def test_a_start_hook_that_could_not_write_leaves_no_old_model_beside_the_new_version(tmp_path):
+@pytest.mark.parametrize("recorded", [False, True], ids=["raised by an earlier release", "its hooks record"])
+def test_a_start_hook_that_could_not_write_leaves_no_old_model_beside_the_new_version(tmp_path, recorded):
     world = World(tmp_path, ONE)
-    world.forget("sid-1", on=OLD)
+    if not recorded:
+        world.forget("sid-1", on=OLD)
     world.process(1101, NEW)
     run, later = world.run, (dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=5)).isoformat(timespec="seconds")
 
@@ -651,6 +653,21 @@ def test_a_start_hook_that_could_not_write_leaves_no_old_model_beside_the_new_ve
     assert world.one(ONE, asked=True)[0]
     found = override.sessions(paths.state_dir())["sid-1"]
     assert found["version"] == NEW and found["tasks"] is False and "model" not in found
+    assert world.look().current == [ONE]   # not older, so not restarted again
+
+
+def test_a_turn_between_the_look_and_the_restart_keeps_what_it_recorded(tmp_path):
+    world = World(tmp_path, ONE)
+    bare = world.look
+
+    def look(*args, **kwargs):
+        found = bare(*args, **kwargs)
+        world.trace("sid-1", "stop", dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"))
+        override.record_session(paths.state_dir(), "sid-1", by="stop", now=NOW, version=OLD, tasks=True)
+        return found
+    world.look = look
+    assert world.one(ONE)[0]
+    assert override.sessions(paths.state_dir())["sid-1"]["tasks"] is True
 
 
 def test_a_turn_that_ends_while_the_restart_waits_for_the_record_is_not_overwritten(tmp_path, monkeypatch):
@@ -681,12 +698,14 @@ def test_a_seat_asked_because_a_stop_was_not_recorded_is_asked_once(tmp_path):
 
 def test_a_record_that_stays_locked_costs_the_restart_nothing(tmp_path, monkeypatch):
     world = World(tmp_path, ONE)
+    world.trace("sid-1", "stop-unrecorded", "2026-12-22T11:05:00+00:00")
 
     def busy(*args, **kwargs):
         raise override.Busy("locked")
     monkeypatch.setattr(override, "record_session", busy)
-    ok, out = world.one(ONE)
+    ok, out = world.one(ONE, asked=True)
     assert ok and f"restarted {ONE}" in out
+    assert "stop-unrecorded" in fired.read(paths.state_dir(), "sid-1")   # nothing took its place
 
 
 NOT_LIFTED = {name: found for name, found in BUSY.items() if found[1] != "whether it runs background tasks was not "
@@ -752,7 +771,8 @@ def test_a_pass_leaves_the_seats_nothing_was_recorded_of_and_says_how_to_go_on(t
 
 WAY_OUT = ("orchestrator 1 runs this command, so it is not restarted. To move it over: end its `flotilla watch` "
            "(TaskStop) - while that runs, the seat reads as busy with a background task - tell the person to run "
-           "`flotilla restart \"orchestrator 1\"` from a terminal and to send it a message after that, and end the turn")
+           "`flotilla restart \"orchestrator 1\"` from a terminal or, with `!` in front, in a Claude Code session of "
+           "their own, and to send it a message after that, and end the turn")
 
 
 def test_the_way_out_of_a_background_orchestrator_begins_with_its_own_watch(tmp_path):

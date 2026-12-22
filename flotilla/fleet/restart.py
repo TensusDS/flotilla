@@ -58,6 +58,7 @@ class Seat:
     why: tuple = ()    # what it is busy with, or what could not be told; empty: a restart cuts nothing
     own: bool = False  # it runs this command
     asks: bool = False # something only the seat can tell was not recorded, whatever else it is busy with
+    ended: str = ""    # when its last turn ended, as this was read
 
     @property
     def idle(self) -> bool:
@@ -177,7 +178,7 @@ def look(ledger, sessions: list, *, installed: str, places, me=None) -> Look:
         why = ("it runs this command",) if own else _busy(ledger, name, session, record, traces, namesakes, *asked)
         (found.older if "version" in record else found.unknown).append(
             Seat(name, raised, session, record, version.gives(raised, record, installed, records, evidence), why, own,
-                 asks="version" not in record or _untold(record, traces)))
+                 asks="version" not in record or _untold(record, traces), ended=traces.get("stop", "")))
     for item in ours:
         record = version.known(item, records.get(item.session_id, {}))
         if item.kind != "background" and version.older(record, installed):
@@ -249,8 +250,8 @@ def _own_way(seat: Seat) -> str:
     asked = " --asked" if seat.asks else ""
     return (f"{seat.name} runs this command, so it is not restarted. To move it over: end its `flotilla watch` "
             "(TaskStop) - while that runs, the seat reads as busy with a background task - tell the person to run "
-            f"`flotilla restart \"{seat.name}\"{asked}` from a terminal and to send it a message after that, and "
-            "end the turn")
+            f"`flotilla restart \"{seat.name}\"{asked}` from a terminal or, with `!` in front, in a Claude Code "
+            "session of their own, and to send it a message after that, and end the turn")
 
 
 def _headline(found: Look) -> str:
@@ -312,7 +313,6 @@ def _respawned(seat: Seat, installed: str, *, census, run, wait: float, poll: fl
     """Restart one free seat and wait for its new process: what went wrong ("" when it is back), and the Claude Code
     version it runs on now - recorded, or the seat would read as older and be restarted again."""
     short, since = seat.session.short_id, dt.datetime.now(dt.timezone.utc)
-    ended = _ended(seat.session)
     said = reviving.respawn(short, run=run)
     if said:
         return said, ""
@@ -321,7 +321,7 @@ def _respawned(seat: Seat, installed: str, *, census, run, wait: float, poll: fl
         return (f"ran `claude respawn {short}`, but after {wait:g} s the census shows no new process of it: {seen}; "
                 "`flotilla fleet` says how it stands"), ""
     on = reviving.came_back(back, lambda: installed, since=since)
-    _nothing_runs(back, on, ended)
+    _nothing_runs(back, on, seat.ended)
     return "", on
 
 
@@ -333,12 +333,14 @@ def _ended(session) -> str:
 
 def _nothing_runs(session, on: str, ended: str) -> None:
     """A free seat hands nothing over to its new process, so no background task runs there. Recorded, or a seat that
-    was asked by letter would be asked again at the next update. A turn that ended since, later than `ended`, has
-    recorded its own. The version goes with it where none is recorded (the start hook ran and could not write): the
-    record's new time would make a model told before look told since."""
+    was asked by letter would be asked again at the next update. A turn that ended since the seat was found free
+    (`ended`) has recorded its own. The version goes with it, for the start hook may have run and failed to write: what
+    the process says, else `on` where none is recorded. Without it the seat would read as older and be restarted again,
+    or a model told before look told since, by the record's new time."""
     from flotilla.watch import fired
     state, sid = paths.state_dir(), session.session_id
-    told = {} if "version" in override.sessions(state).get(sid, {}) else {"version": on}
+    runs = version.of_process(session.pid) or ("" if "version" in override.sessions(state).get(sid, {}) else on)
+    told = {"version": runs} if runs else {}
     try:
         override.record_session(state, sid, by="start", tasks=False, now=dt.datetime.now(dt.timezone.utc),
                                 still=lambda: _ended(session) == ended, **told)

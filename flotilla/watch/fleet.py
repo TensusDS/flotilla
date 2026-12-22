@@ -122,10 +122,11 @@ def behind_items(installed: str, behind: list, free: list, told_at: str = "") ->
     if behind:
         runs = ", ".join(sorted({plain(seat.record["model"]) for seat in behind}))
         gives = ", ".join(sorted({seat.gives for seat in behind}))
+        run = "were last known on" if any(seat.record.get("earlier") for seat in behind) else "run on"
         ask = (f"said on {told_at}; if the person has answered, do not ask again. If not, run `flotilla restart --fleet` "
                "and ask them" if told_at else "run `flotilla restart --fleet`, then ask the person once")
         items.append(Item(BEHIND, "", f"{ask}: {len(behind)} seat(s) "
-                                      f"run on {runs}, and Claude Code {installed} is expected to give {gives}: "
+                                      f"{run} {runs}, and Claude Code {installed} is expected to give {gives}: "
                                       f"{', '.join(seat.name for seat in behind)}", "", who=installed))
     for seat in free:
         text = (f"run `flotilla restart \"{seat.name}\" --asked` once {seat.name} has answered by letter that nothing of "

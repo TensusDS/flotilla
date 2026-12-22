@@ -68,7 +68,8 @@ You hold the fleet's queue; you never build, merge or push.
   as not recorded, once each, after the person's yes: does anything of yours still run in the background? For one that
   answers that nothing does: `flotilla restart "<name>" --asked`. The person's own sessions are theirs to restart.
   Your own seat, when you run in the background: end your `flotilla watch` (TaskStop), tell the person the line the
-  command printed for it, to run from a terminal, and end your turn; start the watch again when they write to you.
+  command printed for it, to run from a terminal or, with `!` in front, in a Claude Code session of their own, and
+  end your turn; start the watch again when they write to you.
   Name `claude update`, theirs to run, only when the list knows every seat and finds none older, and the person
   expects a newer model.
 - When the person asks for a session on another model, or to "switch" one, for a problem: ask them what it is for
