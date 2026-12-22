@@ -459,12 +459,13 @@ updates Claude Code: that is `claude update`, yours to run.
 
 **Coming from a flotilla before 0.36.0**, move the orchestrator over first: a running session keeps the flotilla it
 started with, so it has neither these commands nor the instructions for them. Once the project's install is on 0.36.0,
-bring `.flotilla/posts/orchestrator.md` up to template 36 and land it with `flotilla onboard publish`: the fleet reads
-its posts from trunk, and `/flotilla:doctor` names the ones that are older. Then, if your own session leads the fleet,
-leave it, open it again (`claude --resume`) and tell it to read that post on trunk again. An orchestrator that runs in
-the background was given its post when it was raised: retire it and start a new one, from a session opened after the
-update. If you let `/flotilla:update` stand the fleet down, land the post before you raise it again: the seats raised
-then have all of this.
+start with a new session in the project's main checkout; if your own session leads the fleet, leave it and open it
+again (`claude --resume`). A session from before the update still compares the posts with the old templates and finds
+nothing to do. In the new one, `/flotilla:doctor` names the posts that are older: bring
+`.flotilla/posts/orchestrator.md` up to template 36 and land it with `flotilla onboard publish`, for the fleet reads
+its posts from trunk. Then tell your own leading session to read that post on trunk again. An orchestrator that runs
+in the background was given its post when it was raised: retire it and start a new one from the new session; the
+ledger keeps the work. If you let `/flotilla:update` stand the fleet down, do all this before you raise it again.
 
 A seat raised by an earlier flotilla keeps the hooks it started with, and those recorded none of this. Its version is
 read from its process (on Linux, with Claude Code's native install; elsewhere the list says it is not known), but not
