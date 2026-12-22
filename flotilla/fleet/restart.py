@@ -276,43 +276,36 @@ def listing(found: Look) -> list[str]:
             "leaves the busy ones"]
 
 
-def _back(seat: Seat, census, *, wait: float, poll: float, sleep, clock) -> str:
-    """"" once the census shows the seat's session with a new process; else what it saw last."""
+def _back(seat: Seat, census, *, wait: float, poll: float, sleep, clock) -> tuple[object | None, str]:
+    """The seat's census entry once it names a new process; else None, and what the census showed last."""
     deadline = clock() + wait
     while True:
         try:
             listed = [item for item in census() if reviving.same_session(item, seat.session)]
-            if any(item.pid is not None and item.pid != seat.session.pid for item in listed):
-                return ""
-            seen = "it still lists the old process" if listed else "it does not list that session"
+            back = next((item for item in listed if item.pid is not None and item.pid != seat.session.pid), None)
+            if back is not None:
+                return back, ""
+            seen = "it does not list that session" if not listed else "it still lists the old process" \
+                if any(item.pid is not None for item in listed) else "it lists that session without a process"
         except CensusUnavailable as err:
             seen = f"the census could not be asked ({err})"
         if clock() >= deadline:
-            return seen
+            return None, seen
         sleep(poll)
 
 
-def _respawned(seat: Seat, installed: str, *, census, run, wait: float, poll: float, sleep, clock) -> str:
-    """Restart one free seat and wait for its new process: "" when it is back, else what went wrong."""
-    from flotilla.watch import fired
-    short, state = seat.session.short_id or "", paths.state_dir()
-    began = dt.datetime.now(dt.timezone.utc)
+def _respawned(seat: Seat, installed: str, *, census, run, wait: float, poll: float, sleep, clock) -> tuple[str, str]:
+    """Restart one free seat and wait for its new process: what went wrong ("" when it is back), and the Claude Code
+    version it runs on now - recorded, or the seat would read as older and be restarted again."""
+    short, since = seat.session.short_id, dt.datetime.now(dt.timezone.utc)
     said = reviving.respawn(short, run=run)
     if said:
-        return said
-    seen = _back(seat, census, wait=wait, poll=poll, sleep=sleep, clock=clock)
-    if seen:
+        return said, ""
+    back, seen = _back(seat, census, wait=wait, poll=poll, sleep=sleep, clock=clock)
+    if back is None:
         return (f"ran `claude respawn {short}`, but after {wait:g} s the census shows no new process of it: {seen}; "
-                "`flotilla fleet` says how it stands")
-    # A free seat runs no turn until it is sent a message, so its record would go on naming the old version, and the
-    # seat would be restarted again. Its own start hook knows better, when it ran.
-    if fired.read(state, seat.session.session_id).get("session-start", "") < began.isoformat(timespec="seconds"):
-        try:
-            override.record_session(state, seat.session.session_id, by="start", version=installed,
-                                    now=dt.datetime.now(dt.timezone.utc))
-        except (override.Busy, OSError):   # shown as older until its next turn records it
-            pass
-    return ""
+                "`flotilla fleet` says how it stands"), ""
+    return "", reviving.came_back(back, lambda: installed, since=since)
 
 
 def _keep(ledger, installed: str, left, say) -> None:
@@ -329,7 +322,10 @@ def _stopped(name: str, problem: str, after: list[str]) -> list[str]:
             "again before any other restart"]
 
 
-def _done(seat: Seat, installed: str) -> str:
+def _done(seat: Seat, installed: str, on: str) -> str:
+    if on != installed:
+        return (f"restarted {seat.name} ({seat.session.short_id}), but it runs on Claude Code {on}, not on the installed "
+                f"{installed}; it keeps its context")
     return f"restarted {seat.name} ({seat.session.short_id}) onto Claude Code {installed}, with its context"
 
 
@@ -363,15 +359,15 @@ def fleet(ledger, *, look_again, census, say, run=None, wait: float = WAIT, poll
             left.discard(name)
             say(f"{name}: no longer a running seat on an older Claude Code; nothing to restart")
         else:
-            problem = _respawned(seat, found.installed, census=census, run=run, wait=wait, poll=poll,
-                                 sleep=sleep or reviving.SLEEP, clock=clock)
+            problem, on = _respawned(seat, found.installed, census=census, run=run, wait=wait, poll=poll,
+                                     sleep=sleep or reviving.SLEEP, clock=clock)
             if problem:
                 _keep(ledger, found.installed, [], say)
                 for line in _stopped(name, problem, names[at + 1:]):
                     say(line)
                 return False
             left.discard(name)
-            say(_done(seat, found.installed))
+            say(_done(seat, found.installed, on))
         _keep(ledger, found.installed, left, say)
     for line in _not_restarted(found):
         say(line)
@@ -417,8 +413,8 @@ def one(ledger, name: str, *, look_again, census, say, asked: bool = False, run=
                              f"does, `flotilla restart \"{name}\" --asked`")
     if why:
         raise RestartRefused(f"`{name}` is busy: {'; '.join(why)}; nothing was changed")
-    problem = _respawned(seat, found.installed, census=census, run=run, wait=wait, poll=poll,
-                         sleep=sleep or reviving.SLEEP, clock=clock)
+    problem, on = _respawned(seat, found.installed, census=census, run=run, wait=wait, poll=poll,
+                             sleep=sleep or reviving.SLEEP, clock=clock)
     if problem:
         _keep(ledger, found.installed, [], say)
         for line in _stopped(name, problem, []):
@@ -427,5 +423,5 @@ def one(ledger, name: str, *, look_again, census, say, asked: bool = False, run=
     left = covered_names(ledger, found.installed)
     if name in left:
         _keep(ledger, found.installed, left - {name}, say)
-    say(_done(seat, found.installed))
+    say(_done(seat, found.installed, on))
     return True

@@ -716,7 +716,8 @@ def _revive(ledger, args) -> int:
     caller_post = retire._post_name(ledger, me.name) if me is not None and me.name else None
     ok, lines = reviving.revive(ledger, args.name, census=census_for(ledger), look=census,
                                 stopped=lambda: gone.stopped_sessions(),
-                                places=lambda: gone.places_of(ledger), caller_post=caller_post)
+                                places=lambda: gone.places_of(ledger), caller_post=caller_post,
+                                installed=_installed)
     for line in lines:
         print(line)
     return 0 if ok else 1

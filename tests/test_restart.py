@@ -282,6 +282,13 @@ def test_the_headline_does_not_claim_what_is_not_known(tmp_path):
     assert "claude update" not in said and "nothing to restart" not in said
 
 
+def test_a_session_the_ledger_names_for_the_seat_is_its_own_wherever_it_works(tmp_path):
+    world = World(tmp_path, ONE, "main session 2")
+    world.change("sid-1", cwd="/elsewhere")   # `ids` names sid-1; nothing names sid-2
+    world.change("sid-2", cwd="/elsewhere")
+    assert [seat.name for seat in world.look().older] == [ONE]
+
+
 def test_the_list_changes_nothing_and_says_who_is_free_who_is_busy_and_the_cost(tmp_path):
     world = World(tmp_path, ONE, "main session 2")
     world.seat("orchestrator 1", 3, kind="interactive")
@@ -317,6 +324,15 @@ def test_a_restarted_seat_is_not_older_any_more_and_its_model_is_not_known(tmp_p
     assert world.left() == {}
     assert world.look().older == [] and world.look().current == [ONE]
     assert override.session_models(paths.state_dir(), "sid-1") == []
+
+
+def test_the_new_process_says_which_version_it_runs(tmp_path):
+    """Whether a respawn starts the version `claude --version` names is Claude Code's to decide."""
+    world = World(tmp_path, ONE)
+    world.process(1101, OLD)
+    ok, out = world.fleet()
+    assert ok and f"restarted {ONE} (short1), but it runs on Claude Code 2.1.353, not on the installed 2.1.354" in out
+    assert world.look().seat(ONE) is not None and world.left() == {}
 
 
 def test_the_word_of_its_own_start_hook_stands(tmp_path):
@@ -384,6 +400,46 @@ def test_a_seat_that_does_not_come_back_stops_the_pass_and_ends_the_yes(tmp_path
     assert "Not touched: main session 2, main session 3." in out and "ask again" in out
     assert world.left() == {}
     assert override.sessions(paths.state_dir())["sid-1"]["version"] == OLD
+
+
+def test_a_session_listed_without_a_process_has_not_come_back(tmp_path):
+    world = World(tmp_path, ONE)
+    bare = world.run
+
+    def run(cmd, **kwargs):
+        done = bare(cmd, **kwargs)
+        world.change("sid-1", pid=None)
+        return done
+    world.run = run
+    ok, out = world.fleet()
+    assert not ok and f"stopped at {ONE}" in out and "it lists that session without a process" in out
+
+
+@pytest.mark.parametrize("fields", [{"short_id": "another"}, {"session_id": "sid-another"}],
+                         ids=["by its session id", "by its short id"])
+def test_the_new_process_is_found_by_either_id(tmp_path, fields):
+    world = World(tmp_path, ONE)
+    bare = world.run
+
+    def run(cmd, **kwargs):
+        done = bare(cmd, **kwargs)
+        world.change("sid-1", **fields)
+        return done
+    world.run = run
+    ok, out = world.fleet()
+    assert ok and f"restarted {ONE}" in out
+
+
+def test_another_sessions_process_is_not_the_seats(tmp_path):
+    world = World(tmp_path, ONE)
+    world.comes_back.clear()
+    bare = world.run
+
+    def run(cmd, **kwargs):
+        world.live.append(dataclasses.replace(world.live[0], session_id="sid-9", short_id="short9", pid=9))
+        return bare(cmd, **kwargs)
+    world.run = run
+    assert not world.fleet()[0]
 
 
 def test_a_pass_cut_short_keeps_the_seats_it_found_busy(tmp_path):
@@ -671,6 +727,26 @@ def test_the_cli_lists_and_with_yes_restarts(machine):
     assert code == 0 and f"restarted {ONE} (short1)" in out and world.respawned() == ["short1"]
     code, out = call("--fleet", "--yes")
     assert code == 0 and "nothing to restart" in out and world.respawned() == ["short1"]
+
+
+def test_the_cli_notes_the_installed_version_so_the_yes_it_records_stands(machine):
+    """The watch compares the yes with the version last noted: one noted before the update would end it at once."""
+    world, call = machine
+    override.note_installed(paths.state_dir(), OLD)
+    assert call("--fleet")[0] == 0
+    assert override.installed(paths.state_dir()) == NEW
+
+
+def test_the_cli_lists_a_seat_claude_code_holds_at_start(machine, monkeypatch):
+    """The plain census misses it: it would be neither older nor busy, and the yes would not cover it."""
+    world, call = machine
+    [held] = world.live
+    world.live = []
+    monkeypatch.setattr("flotilla.core.census.held_at_start", lambda names, **kw: [
+        dataclasses.replace(held, pid=None, status=None, held_on="Trust this folder?")])
+    code, out = call("--fleet", "--yes")
+    assert code == 0 and f"left {ONE}: Claude Code holds it at start on a question" in out
+    assert world.respawned() == []
 
 
 def test_the_cli_restarts_one_seat_and_says_by_its_exit_code_whether_it_came_back(machine):
