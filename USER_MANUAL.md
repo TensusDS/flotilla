@@ -39,6 +39,8 @@ The CLI is `${CLAUDE_PLUGIN_ROOT}/bin/flotilla`. Every command takes `--help`.
     flotilla fleet clean [--yes]   remove trees holding nothing of their own, branches that landed (plan without --yes)
     flotilla retire "<name>"       stop one session, release its post
     flotilla revive "<name>"       bring back a seat Claude Code's daemon retired, with its context
+    flotilla restart --fleet [--yes]   the seats on an older Claude Code, free or busy; --yes restarts the free ones
+    flotilla restart "<name>"      restart one of them onto the installed Claude Code, with its context
 
 **Updates**
 

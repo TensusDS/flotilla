@@ -455,8 +455,8 @@ def _model(ledger, args) -> int:
 
 
 def _model_note(ledger, args) -> int:
-    """`fleet model --running <name>`: the calling session says the model it runs on - the orchestrator at its
-    start, so a switch kept to its session is seen. `fleet model --mute <hours>`: the person mutes the note that the
+    """`fleet model --running <name>`: the calling session says the model it runs on, until its next hook tells what
+    Claude Code says (model version design, part 1). `fleet model --mute <hours>`: the person mutes the note that the
     fleet's work runs on another model, until that changes (fleet model design 5.5)."""
     import datetime as _dt
     from flotilla.core import caller

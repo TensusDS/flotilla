@@ -1,6 +1,6 @@
 # Privacy policy
 
-Last updated: 2026-12-12. Applies to flotilla 0.7.0 and later.
+Last updated: 2026-12-22. Applies to flotilla 0.7.0 and later.
 
 flotilla is a Claude Code plugin that runs on your machine. It has no server, no account, no telemetry and no
 analytics, and its authors receive no data from it. The only network calls it makes are `git` to your repository's
@@ -37,6 +37,7 @@ its path.
 | Override records | a command run with `FLOTILLA_GATE_OVERRIDE` and the reason given, with any `NAME=value` and URL password removed | until you delete them |
 | Fleet and lane state | seat names, which session leads, machine bookings for long runs | until you delete them |
 | Hook activity | per session id: which hook last ran and when, and whether it was told the opt-in is off | until you delete it |
+| What a session runs on | per session id: the model, the Claude Code version, whether background tasks ran when its last turn ended, and when that last changed (`override.json`) | the 1000 sessions last changed |
 | Turn starts | per session id: when its last turn started, for the seat keep-alive's time limit (`fleet/turns.jsonl`) | 30 days |
 
 Working notes have their own append-only log under the state directory, `memos/<repo key>.jsonl`. Replacing a
