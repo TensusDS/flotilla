@@ -13,6 +13,13 @@ fixed by a release, or found fixed - leaves its section for **Done** at the bott
 - **`flotilla fleet` names another session to attach to when two carry a seat's name** (second review): the marks on
   the line are the seat's own session's, but the `claude attach` id still comes from the first session of that name
   on the machine. *(checked 2026-12-22 on 0.36.0: still [P] - flotilla/fleet/commands.py:630)*
+- **Where a session's process cannot be read (macOS, another kind of install), a restarted seat whose start hook could
+  not write its record keeps its old version there**, until its next turn ends, and could be restarted once more
+  (fourth review; needs that hook failure). *(checked 2026-12-22 on 0.36.0: still [P] -
+  flotilla/fleet/restart.py `_nothing_runs`)*
+- **The note that the fleet's work runs on another model reads the raw record** (fourth review): for an orchestrator
+  Claude Code moved to a new version by itself, it can name the model of the process before, while the line above it
+  says the model is not known. *(checked 2026-12-22 on 0.36.0: still [P] - flotilla/fleet/override.py `current`)*
 - **After a yes to an earlier version, the first `flotilla restart "<seat>"` is refused once** (second review), with
   the reason and what to do; the same command run again goes through. A dropped yes could be told apart from a yes
   never given, and the person asked in one step. *(checked 2026-12-22 on 0.36.0: still [P] -

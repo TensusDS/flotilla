@@ -457,15 +457,21 @@ to run from a terminal or, with `!` in front, in a Claude Code session of your o
 own, so a restarted seat's next turn reads its context uncached - as it does anyway after a long wait. flotilla never
 updates Claude Code: that is `claude update`, yours to run.
 
-**The first update after flotilla 0.36.0** needs a hand. A running session keeps the flotilla it started with, so an
-orchestrator started on an earlier one has neither these commands nor the instructions for them: bring
-`.flotilla/posts/orchestrator.md` up to template 36, then leave its session and open it again (`claude --resume`), or
-start a new orchestrator. A seat raised by an earlier flotilla keeps its hooks too, and those recorded none of this.
-Its version is read from its process (on Linux, with Claude Code's native install; elsewhere the list says it is not
-known), but not always the model it answers on, so the orchestrator may not be told of it by itself: say that a new
-model is out, and it looks. What such a seat runs in the background only the seat can tell. With your yes the
-orchestrator asks it by letter, once, and restarts it with `flotilla restart "<seat>" --asked` when it answers that
-nothing does; from then on its hooks record.
+**Coming from a flotilla before 0.36.0**, move the orchestrator over first: a running session keeps the flotilla it
+started with, so it has neither these commands nor the instructions for them. Once the project's install is on 0.36.0,
+bring `.flotilla/posts/orchestrator.md` up to template 36 and land it with `flotilla onboard publish`: the fleet reads
+its posts from trunk, and `/flotilla:doctor` names the ones that are older. Then, if your own session leads the fleet,
+leave it, open it again (`claude --resume`) and tell it to read that post on trunk again. An orchestrator that runs in
+the background was given its post when it was raised: retire it and start a new one, from a session opened after the
+update. If you let `/flotilla:update` stand the fleet down, land the post before you raise it again: the seats raised
+then have all of this.
+
+A seat raised by an earlier flotilla keeps the hooks it started with, and those recorded none of this. Its version is
+read from its process (on Linux, with Claude Code's native install; elsewhere the list says it is not known), but not
+always the model it answers on, so the orchestrator may not be told of it by itself: say that a new model is out, and
+it looks. What such a seat runs in the background only the seat can tell. With your yes the orchestrator asks it by
+letter, once, and restarts it with `flotilla restart "<seat>" --asked` when it answers that nothing does; from then on
+its hooks record.
 
 **A seat stopped on a usage limit** reads `limited until <time>` in `flotilla fleet` and `flotilla watch`, not
 idle: a hook records the limit when Claude Code ends a seat's turn on it, and the seat's next normal turn clears it.

@@ -21,10 +21,14 @@ days, and `flotilla fleet` said `model opus` for every seat (issue #17).
   seat in a turn, with a background task, a place in the lane or a permission question waiting is left alone: your
   yes covers it too, the watch names it once it is free, and the orchestrator restarts it then. A seat that does not
   come back ends the pass. `flotilla restart "<seat>"` takes one seat under the same check.
-- **What to do now: start the orchestrator again.** A running session keeps the flotilla it started with, so an
-  orchestrator started before this release has neither these commands nor the instructions for them. Bring
-  `.flotilla/posts/orchestrator.md` up to template 36, then leave its session and open it again (`claude --resume`), or
-  start a new orchestrator.
+- **What to do now: move the orchestrator over.** A running session keeps the flotilla it started with, so an
+  orchestrator started before this release has neither these commands nor the instructions for them. Once the
+  project's install is on 0.36.0, bring `.flotilla/posts/orchestrator.md` up to template 36 and land it with `flotilla
+  onboard publish`: the fleet reads its posts from trunk, and `/flotilla:doctor` names the ones that are older. Then,
+  if your own session leads the fleet, leave it, open it again (`claude --resume`) and tell it to read that post on
+  trunk again. An orchestrator that runs in the background was given its post when it was raised: retire it and start
+  a new one, from a session opened after the update. If you let `/flotilla:update` stand the fleet down, land the post
+  before you raise it again: the seats raised then have all of this.
 - **At your first update after this release**, seats raised earlier still run the hooks they started with, which
   recorded none of this. The orchestrator may not be told of the update by itself: tell it that a new model is out.
   What such a seat runs in the background only the seat can tell, so with your yes the orchestrator asks it by
