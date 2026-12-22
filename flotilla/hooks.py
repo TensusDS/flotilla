@@ -23,7 +23,8 @@ STARTED = time.monotonic()
 #: Seconds per external call inside a hook. The calls plus a margin must fit inside the timeouts declared in
 #: hooks/hooks.json, or Claude Code kills the hook before it can say "unknown".
 HOOK_CHECK_TIMEOUT = 3
-EVENTS = ("session-start", "prompt", "stop", "stop-failure", "guard", "permission", "ask", "edit", "pre-compact")
+EVENTS = ("session-start", "prompt", "stop", "stop-failure", "guard", "permission", "ask", "edit", "pre-compact",
+          "model-switch")
 #: What a seat's compaction summary must keep (seat compaction design 3). Claude Code reads a PreCompact hook's stdout
 #: as instructions for the summary (measured on 2.1.329); it is read on every compaction, so it stays short.
 SUMMARY_CHECKLIST = (
@@ -134,6 +135,10 @@ def run_hook(event: str, stdin, out=sys.stdout, *, gather=None, now: dt.datetime
             return 0
     if event == "prompt":   # the same: the keep-alive's window counts from the last real turn
         _turn(payload, now)
+    if event in ("session-start", "stop", "model-switch"):   # the same: all of it is in the payload and environment
+        _runs_on(event, payload, root, now)
+        if event == "model-switch":   # what it printed would be handed to the model: nothing
+            return 0
 
     try:
         if gather is None:
@@ -417,12 +422,6 @@ def _session_start(ctx, payload, out, now) -> int:
     from flotilla.core import paths
     from flotilla.guards.githooks import refresh_link
     refresh_link(paths.state_dir(), CLI)
-    try:   # the model it starts on (measured in the payload on 2.1.325; documented as not always there)
-        from flotilla.fleet import override
-        override.record_session_model(paths.state_dir(), str(payload.get("session_id") or ""),
-                                      payload.get("model"), now=now)
-    except Exception:  # noqa: BLE001 - a hint (fleet model design 5.5), never a reason to fail the start
-        pass
     compact = payload.get("source") == "compact"
     if compact:
         # Even a long peer list or a ledger error must leave room for every selected note.
@@ -688,6 +687,28 @@ def _turn(payload: dict, now: dt.datetime | None) -> None:
                               now or dt.datetime.now(dt.timezone.utc))
     except Exception as err:  # noqa: BLE001 - a record that cannot be kept costs the prompt nothing
         print(f"flotilla: the start of this turn could not be recorded: {err}", file=sys.stderr)
+
+
+def _runs_on(event: str, payload: dict, root: Path, now: dt.datetime | None) -> None:
+    """Record what the session runs on (model version design, part 1): the model Claude Code names - at a start not
+    always, at a turn's end since 2.1.345 - its Claude Code version, and at a turn's end whether background tasks
+    still run. A payload without the task list means the tasks are not known, not that there are none. A turn's end
+    that could not be recorded leaves a trace of its own: what an earlier turn left must not make a seat look free."""
+    try:
+        from flotilla.core import paths
+        from flotilla.fleet import override, version
+        told = {"version": version.of_session()}
+        if event == "stop":
+            tasks = payload.get("background_tasks")
+            told["tasks"] = bool(tasks) if isinstance(tasks, list) else None
+        by = {"session-start": "start", "stop": "stop", "model-switch": "switch"}[event]
+        override.record_session(paths.state_dir(), str(payload.get("session_id") or ""), by=by,
+                                now=now or dt.datetime.now(dt.timezone.utc),
+                                model=payload.get("to_model" if event == "model-switch" else "model"), **told)
+    except Exception as err:  # noqa: BLE001 - a record that cannot be kept costs the hook nothing
+        print(f"flotilla: what this session runs on could not be recorded: {err}", file=sys.stderr)
+        if event == "stop":
+            _trace("stop-unrecorded", payload, root, now)
 
 
 def _limit(event: str, payload: dict, now: dt.datetime | None) -> None:

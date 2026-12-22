@@ -2,13 +2,17 @@
 
 Claude Code's `/model` saves its choice as the default every later session starts on, so a switch made for one task
 quietly becomes the model the person's sessions - the orchestrator's among them - run on. flotilla reads and never
-writes: the `model` key of Claude Code's user settings, and the model the orchestrator started on (the SessionStart
-hook's `model`) or says it runs on (`flotilla fleet model --running <name>`) - both kept, either may differ. While a
-session of the orchestrator post lives and one of them is not what it should be (the fleet's default; the
-orchestrator post's own model, when it names one), the orchestrator is told at most once an hour, and the person's
-line carries it - shown, like the rest of that line, on a prompt a person typed. The ways out fit the cause: make it
-the default, mute the note, or switch back. A mute lasts its hours, or until the models that differ change; once
-nothing differs, it is gone. A seat on a borrowed model (5.3) is not an override: it is counted, not noted.
+writes: the `model` key of Claude Code's user settings, and the model the orchestrator runs on, as its hooks last
+told it - at its start, at the end of each turn, and when the model is switched (issue #7: with the start alone, a
+switch back never ended the note) - or as it said itself (`flotilla fleet model --running <name>`). While a session
+of the orchestrator post lives and one of them is not what it should be (the fleet's default; the orchestrator
+post's own model, when it names one), the orchestrator is told at most once an hour, and the person's line carries
+it - shown, like the rest of that line, on a prompt a person typed. The ways out fit the cause: make it the default,
+mute the note, or switch back. A mute lasts its hours, or until the models that differ change; once nothing differs,
+it is gone. A seat on a borrowed model (5.3) is not an override: it is counted, not noted.
+
+The same hooks tell, for every session, the Claude Code version it runs on and whether background tasks still ran
+when its last turn ended (model version design, part 1). They are kept in the same record.
 """
 
 from __future__ import annotations
@@ -113,26 +117,82 @@ def _table(data: dict, key: str) -> dict:
     return found
 
 
-def record_session_model(state: Path, session_id: str, model, *, now: dt.datetime, said: bool = False) -> None:
-    """The model a session runs on, as it last told: its start (and a resume, `/clear` or compaction) or - `said` -
-    its own word. The latest wins, so a switch back clears the note (re-review of 781fde3: keeping both left a
-    switched-back orchestrator noted for life); `by` says which told it."""
-    model = _model_word(model)
-    if not session_id or not model:
+#: "Nothing said about this": the recorded value stays, where None or "" says it is not known any more.
+KEEP = object()
+
+
+def _entry(found) -> dict:
+    """One session's record as it can be used: a field of another shape, or with nothing in it, is not there."""
+    from flotilla.fleet import version
+    if not isinstance(found, dict):
+        return {}
+    usable = {"model": _model_word(found.get("model")),
+              "version": found.get("version") if version.number(found.get("version")) else None,
+              "tasks": found.get("tasks") if isinstance(found.get("tasks"), bool) else None,
+              "by": found.get("by") if isinstance(found.get("by"), str) else None,
+              "at": found.get("at") if isinstance(found.get("at"), str) else None}
+    return {key: value for key, value in usable.items() if value not in (None, "")}
+
+
+def _merged(old: dict, *, by: str, model: str, version, tasks) -> dict:
+    """The record with what was just told, without its time. A model told under one Claude Code version is not
+    carried over to another: what its alias gives there is not known until Claude Code says it."""
+    new = {key: value for key, value in old.items() if key != "at"}
+    if version is not KEEP:
+        if version and new.get("version") and version != new["version"]:
+            new.pop("model", None)
+            new.pop("by", None)
+        new["version"] = version
+    if tasks is not KEEP:
+        new["tasks"] = tasks
+    if model:
+        new.update(model=model, by=by)
+    return _entry(new)
+
+
+def record_session(state: Path, session_id: str, *, by: str, now: dt.datetime, model=None, version=KEEP,
+                   tasks=KEEP) -> None:
+    """What a session last told of itself: the model it runs on, its Claude Code version, and whether background
+    tasks ran when its last turn ended. The latest wins, so a switch back clears the note (re-review of 781fde3:
+    keeping both left a switched-back orchestrator noted for life); `by` says which told the model: `start` (or a
+    resume, `/clear` or compaction), `stop`, `switch`, or `word`, the session's own. Every turn of every seat passes
+    here, so a record that would not change takes no lock and writes nothing."""
+    if not session_id:
+        return
+
+    def changed(sessions) -> dict | None:
+        old = _entry(sessions.get(session_id)) if isinstance(sessions, dict) else {}
+        new = _merged(old, by=by, model=_model_word(model), version=version, tasks=tasks)
+        return None if new == {key: value for key, value in old.items() if key != "at"} else new
+    if changed(_load(state).get("sessions")) is None:
         return
     with _edit(state) as data:
         sessions = _table(data, "sessions")
-        sessions[session_id] = {"model": model, "by": "word" if said else "start",
-                                "at": now.isoformat(timespec="seconds")}
+        new = changed(sessions)
+        if new is None:   # another hook of the same session was first
+            return
+        sessions[session_id] = {**new, "at": now.isoformat(timespec="seconds")}
         if len(sessions) > KEPT_SESSIONS:
-            newest = sorted(sessions.items(), key=lambda item: str((item[1] or {}).get("at", "")))[-KEPT_SESSIONS:]
+            newest = sorted(sessions.items(), key=lambda item: _entry(item[1]).get("at", ""))[-KEPT_SESSIONS:]
             data["sessions"] = dict(newest)
+
+
+def record_session_model(state: Path, session_id: str, model, *, now: dt.datetime, said: bool = False) -> None:
+    """The model alone, from a session's start or - `said` - its own word."""
+    record_session(state, session_id, by="word" if said else "start", now=now, model=model)
+
+
+def sessions(state: Path) -> dict[str, dict]:
+    """Every session's record by its id: `model`, `by`, `version`, `tasks`, `at`, each only when it is known."""
+    found = _load(state).get("sessions")
+    if not isinstance(found, dict):
+        return {}
+    return {key: _entry(value) for key, value in found.items() if isinstance(value, dict)}
 
 
 def session_models(state: Path, session_id: str) -> list[str]:
     """The model a session last told it runs on, as a list ([] when none was told)."""
-    found = (_load(state).get("sessions") or {}).get(session_id)
-    word = _model_word(found.get("model")) if isinstance(found, dict) else ""
+    word = sessions(state).get(session_id, {}).get("model")
     return [word] if word else []
 
 

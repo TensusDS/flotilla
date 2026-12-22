@@ -4,6 +4,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 ENTRY = ROOT / "bin" / "flotilla"
 
@@ -137,10 +139,11 @@ def test_the_entrys_push_words_are_the_guards():
     assert module.PUSH_WORDS == guards.PUSH_WORDS
 
 
-def test_old_interpreter_pre_compact_says_nothing(tmp_path):
-    """Its stdout becomes the compaction summary's instructions (review of d0517a3, M3)."""
+@pytest.mark.parametrize("event", ["pre-compact", "model-switch"])
+def test_an_old_interpreter_says_nothing_where_the_model_would_read_it(tmp_path, event):
+    """Their stdout becomes the compaction summary's instructions (review of d0517a3, M3), or the model's context."""
     project = tmp_path / "app"
     (project / ".flotilla").mkdir(parents=True)
     (project / ".flotilla" / "project.toml").write_text("schema = 1\n", encoding="utf-8")
-    done = run_old_hook(tmp_path, project, event="pre-compact")
+    done = run_old_hook(tmp_path, project, event=event)
     assert done.returncode == 0 and done.stdout == ""

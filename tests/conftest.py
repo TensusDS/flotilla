@@ -154,6 +154,19 @@ def no_stopped_session_is_asked(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def the_machines_claude_code_is_not_asked(monkeypatch):
+    """Which Claude Code a session runs on is read from its hook's environment, and which one is installed from
+    `claude --version`. The suite may itself run inside a Claude Code session, so a test sees neither unless it
+    sets them."""
+    monkeypatch.delenv("AI_AGENT", raising=False)
+    monkeypatch.delenv("CLAUDE_CODE_EXECPATH", raising=False)
+
+    def no_claude(*args, **kwargs):
+        raise FileNotFoundError("no test asks the real `claude --version`")
+    monkeypatch.setattr("flotilla.fleet.version.RUN", no_claude)
+
+
+@pytest.fixture(autouse=True)
 def the_caller_is_a_person_in_a_terminal(monkeypatch):
     """Answering a permission question and recording onboarding answers ask who calls (security review F2-F12).
     A test is a person at a terminal in an interactive session unless it says otherwise; no test asks the census."""

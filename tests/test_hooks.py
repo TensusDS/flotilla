@@ -112,7 +112,8 @@ def test_every_hook_event_is_declared():
                 for group in groups for h in group["hooks"]}
     assert commands == {"session-start": "SessionStart", "prompt": "UserPromptSubmit", "stop": "Stop",
                         "stop-failure": "StopFailure", "guard": "PreToolUse", "permission": "PermissionRequest",
-                        "ask": "PreToolUse", "edit": "PreToolUse", "pre-compact": "PreCompact"}
+                        "ask": "PreToolUse", "edit": "PreToolUse", "pre-compact": "PreCompact",
+                        "model-switch": "PostModelSwitch"}
 
 
 def test_the_failure_hook_hears_only_a_rate_limit():
