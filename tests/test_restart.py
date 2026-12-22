@@ -3,6 +3,7 @@
 import dataclasses
 import datetime as dt
 import io
+import json
 import subprocess
 from contextlib import redirect_stdout
 from types import SimpleNamespace
@@ -95,13 +96,14 @@ class World:
     def fleet(self, me=None):
         return self._call(restarting.fleet, me=me)
 
-    def one(self, name, me=None):
-        return self._call(restarting.one, name, me=me)
+    def one(self, name, me=None, asked=False):
+        return self._call(restarting.one, name, me=me, asked=asked)
 
-    def _call(self, move, *args, me=None):
+    def _call(self, move, *args, me=None, **said_too):
         said, clock = [], iter(range(0, 10_000, 2))
         ok = move(self.ledger, *args, look_again=lambda: self.look(me), census=self.census, say=said.append,
-                  run=self.run, sleep=lambda seconds: self.done.append("sleep"), clock=lambda: next(clock))
+                  run=self.run, sleep=lambda seconds: self.done.append("sleep"), clock=lambda: next(clock),
+                  **said_too)
         return ok, "\n".join(said)
 
 
@@ -410,10 +412,10 @@ def test_the_session_that_runs_the_command_and_interactive_ones_are_never_restar
     me = world.live[0]
     ok, out = world.fleet(me=me)
     assert ok and world.respawned() == ["short2"]
-    assert "left orchestrator 1: it runs this command" in out
+    assert "orchestrator 1 runs this command, so it is not restarted" in out
     assert "main session 3  Claude Code 2.1.353: an interactive session" in out
     assert world.left() == {}   # no later pass of its own could take it either
-    with pytest.raises(MoveRefused, match="it runs this command"):
+    with pytest.raises(MoveRefused, match="runs this command, so it is not restarted"):
         world.one("orchestrator 1", me=me)
     with pytest.raises(MoveRefused, match="an interactive session, never restarted"):
         world.one("main session 3", me=me)
@@ -449,6 +451,124 @@ def test_one_seat_is_restarted_under_the_same_check(tmp_path):
     ok, out = world.one(ONE)
     assert ok and world.respawned() == ["short1"] and out == f"nothing to restart: {ONE} runs on the installed " \
                                                              "Claude Code 2.1.354"
+
+
+ASK = ("ask it by letter, once, whether anything of its still runs in the background; when it answers that nothing "
+       "does, `flotilla restart \"main session 1\" --asked`")
+
+
+@pytest.mark.parametrize("on", [OLD, ""], ids=["older by its process", "its version not known"])
+def test_a_seat_that_was_asked_is_restarted_though_its_tasks_were_never_recorded(tmp_path, on):
+    world = World(tmp_path, ONE)
+    world.forget("sid-1", on=on)
+    with pytest.raises(MoveRefused) as refused:
+        world.one(ONE)
+    assert "whether it runs background tasks was not recorded" in str(refused.value) and ASK in str(refused.value)
+    assert world.respawned() == []
+    ok, out = world.one(ONE, asked=True)
+    assert ok and world.respawned() == ["short1"] and f"restarted {ONE}" in out
+    assert world.look().current == [ONE]
+
+
+NOT_LIFTED = {name: found for name, found in BUSY.items() if found[1] != "whether it runs background tasks was not "
+                                                                         "recorded"}
+
+
+@pytest.mark.parametrize("make, said", NOT_LIFTED.values(), ids=NOT_LIFTED)
+def test_asked_lifts_nothing_but_what_was_not_recorded(tmp_path, make, said):
+    world = World(tmp_path, ONE)
+    world.forget("sid-1")
+    make(world)
+    with pytest.raises(MoveRefused) as refused:
+        world.one(ONE, asked=True)
+    assert said in str(refused.value) and world.respawned() == []
+    assert restarting.NO_TASKS not in str(refused.value) and restarting.NO_VERSION not in str(refused.value)
+
+
+def test_asked_lifts_neither_a_namesake_nor_the_session_that_runs_the_command(tmp_path):
+    world = World(tmp_path, ONE)
+    world.forget("sid-1", on=OLD)
+    with pytest.raises(MoveRefused, match="runs this command, so it is not restarted"):
+        world.one(ONE, me=world.live[0], asked=True)
+    world.live.append(dataclasses.replace(world.live[0], session_id="sid-9", short_id="short9", pid=9))
+    with pytest.raises(MoveRefused, match="2 live sessions of this project carry its name"):
+        world.one(ONE, asked=True)
+    assert world.respawned() == []
+
+
+def test_the_list_names_the_seats_to_ask_and_no_other(tmp_path):
+    world = World(tmp_path, ONE, "main session 2", "main session 3", "main session 4")
+    world.forget("sid-1", on=OLD)
+    world.forget("sid-2")
+    world.change("sid-2", status="busy")   # its answer comes when its turn ends: it is asked too
+    record("sid-3", tasks=True)
+    [line] = [line for line in restarting.listing(world.look()) if "--asked" in line]
+    assert line == (f"not recorded for {ONE}, main session 2: whether anything of theirs runs in the background. With "
+                    "the person's yes, ask these seats, and no other, by letter, once each; for one that answers that "
+                    "nothing does: `flotilla restart \"<name>\" --asked`")
+    assert not any("--asked" in line for line in restarting.listing(World(tmp_path / "b", ONE).look()))
+
+
+def test_a_pass_leaves_the_seats_nothing_was_recorded_of_and_says_how_to_go_on(tmp_path):
+    world = World(tmp_path, ONE, "main session 2", "main session 3")
+    world.forget("sid-1", on=OLD)
+    world.forget("sid-2")
+    ok, out = world.fleet()
+    assert ok and world.respawned() == ["short3"]
+    assert world.left() == {"version": NEW, "left": [ONE, "main session 2"]}   # the yes was for the fleet
+    assert f"not recorded for {ONE}, main session 2: " in out and "ask these seats, and no other, by letter" in out
+    world.one("main session 2", asked=True)
+    assert world.left() == {"version": NEW, "left": [ONE]}
+
+
+WAY_OUT = ("orchestrator 1 runs this command, so it is not restarted. To move it over: end its `flotilla watch` "
+           "(TaskStop) - while that runs, the seat reads as busy with a background task - tell the person to run "
+           "`flotilla restart \"orchestrator 1\"` from a terminal and to send it a message after that, and end the turn")
+
+
+def test_the_way_out_of_a_background_orchestrator_begins_with_its_own_watch(tmp_path):
+    """Its watch is a background task, so what it told the person to run was always refused."""
+    world = World(tmp_path, "orchestrator 1", "main session 2")
+    me = world.live[0]
+    assert WAY_OUT in restarting.listing(world.look(me=me))
+    ok, out = world.fleet(me=me)
+    assert ok and out.splitlines()[-1] == WAY_OUT
+    with pytest.raises(MoveRefused) as refused:
+        world.one("orchestrator 1", me=me)
+    assert WAY_OUT in str(refused.value)
+    world.forget("sid-1", on=OLD)   # raised before its hooks recorded anything: the person's line says it was asked
+    assert any('`flotilla restart "orchestrator 1" --asked` from a terminal' in line
+               for line in restarting.listing(world.look(me=me)))
+    ok, _ = world.one("orchestrator 1", asked=True)
+    assert ok and world.respawned() == ["short2", "short1"]
+
+
+def test_flotillas_own_stop_hook_lets_the_orchestrator_end_its_turn_without_its_watch(tmp_path, monkeypatch):
+    """The way out above needs a turn that ends with no watch running. The hook may ask for a keep-alive or name a
+    move, once, and never asks for the watch back."""
+    from flotilla import hooks
+    from flotilla.watch.context import Context
+    from watchkit import onboarded, row
+    world = World(tmp_path, "orchestrator 1")
+    onboarded(world.root)
+    world.found["r9"] = row(id="r9", owner="main session 1", state="fixing")   # open work, and no move of its
+    me = world.live[0]
+
+    def stop(**payload):
+        ctx = Context(root=world.root, session_id="sid-1", sessions=list(world.live), me=me, ledger=world.ledger,
+                      rows=world.found)
+        out = io.StringIO()
+        data = {"cwd": str(world.root), "session_id": "sid-1", "background_tasks": [], "session_crons": [],
+                "model": "claude-opus-5-5", **payload}
+        monkeypatch.setenv("AI_AGENT", "claude-code_2-1-353_harness")
+        hooks.run_hook("stop", io.StringIO(json.dumps(data)), out=out, now=NOW, gather=lambda root, sid: ctx)
+        return out.getvalue()
+    said = stop()
+    assert "CronCreate(" in said and "flotilla keep-alive" in said
+    assert "watch" not in said.replace("CronCreate", "") and "you hold" not in said
+    assert stop(stop_hook_active=True) == ""
+    assert stop(session_crons=[{"id": "c1", "prompt": "flotilla keep-alive: x"}]) == ""
+    assert why(world, "orchestrator 1") == ()   # and the person's line then finds it free
 
 
 def test_one_seat_that_does_not_come_back_ends_the_yes(tmp_path):
@@ -535,6 +655,17 @@ def test_the_cli_restarts_one_seat_and_says_by_its_exit_code_whether_it_came_bac
     assert code == 0 and f"restarted {ONE}" in out
 
 
+def test_the_cli_takes_asked_with_one_name_alone(machine):
+    """It is one seat's answer to one letter: there is none for a fleet."""
+    world, call = machine
+    world.forget("sid-1", on=OLD)
+    for args in (("--fleet", "--asked"), ("--fleet", "--yes", "--asked")):
+        code, out = call(*args)
+        assert code == 2 and "--asked goes with one seat's name" in out and world.done == []
+    assert call(ONE)[0] == 2 and world.respawned() == []
+    assert call(ONE, "--asked")[0] == 0 and world.respawned() == ["short1"]
+
+
 @pytest.mark.parametrize("args", [(), ("--yes",), (ONE, "--fleet")])
 def test_the_cli_takes_a_name_or_the_fleet(machine, args):
     world, call = machine
@@ -583,7 +714,8 @@ def test_without_the_census_or_the_installed_version_nothing_is_restarted(machin
 
 
 @pytest.mark.parametrize("line", ["{cli} restart --fleet", "{cli} restart --fleet --yes",
-                                  "{cli} restart \"app-main session 57\"", "{cli} restart --fleet --yes --root ."])
+                                  "{cli} restart \"app-main session 57\"", "{cli} restart --fleet --yes --root .",
+                                  "{cli} restart \"app-main session 57\" --asked"])
 def test_the_guards_let_the_orchestrator_run_it(tmp_path, monkeypatch, line):
     """The person's yes is the orchestrator's to ask for, by its post: no guard stands in the way (design, builder's
     calls) - and `--fleet` is not read as the move that names the fleet's model."""

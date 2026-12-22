@@ -8,6 +8,11 @@ restarted only when a restart cuts nothing, and only what flotilla can see decid
 which would wake it to re-read its whole context and say it is idle. Whatever cannot be told counts as busy, and the
 line says what it was. An open ledger row does not: the seat keeps its context, tree and rows.
 
+One thing only the seat can tell: a seat raised by a flotilla that did not record background tasks keeps its old hooks,
+so whether something of its still runs was never recorded. The orchestrator asks that seat by letter, once, and
+`--asked` says it answered that nothing does; it lifts what was not recorded, and no other reason. After the restart
+the seat's own hooks record.
+
 `--fleet` lists and changes nothing; `--fleet --yes` is the person's yes, asked for by the orchestrator. That yes
 covers the update: the seats left busy are recorded with the version, so `flotilla watch` names each once it is free
 and nobody asks twice. A seat that does not come back ends the pass and the yes with it.
@@ -25,12 +30,14 @@ from flotilla.fleet import override, version
 from flotilla.fleet import revive as reviving
 from flotilla.ledger.errors import MoveRefused
 
+#: What `--asked` lifts: no hook recorded it, and the seat answered for itself.
+NO_TASKS = "whether it runs background tasks was not recorded"
+NO_VERSION = "its Claude Code version is not known: no turn of its recorded one, and its process does not say"
+NOT_RECORDED = frozenset((NO_TASKS, NO_VERSION))
 #: Posts whose seats may restart another: the orchestrator's move (the person's too, from a session holding no post).
 MAY_RESTART = reviving.MAY_REVIVE
 #: Seconds to wait for the census to show a seat's new process, and between looks.
 WAIT, POLL = reviving.WAIT, reviving.POLL
-NO_TASKS = "whether it runs background tasks was not recorded"
-NO_VERSION = ("its Claude Code version is not known: no turn of its recorded one, and its process does not say")
 COST = ("A restart keeps a seat's context, tree and rows. A model has a prompt cache of its own, so the seat's next "
         "turn reads its context uncached; a seat idle for longer than the cache lives pays that anyway.")
 
@@ -49,6 +56,12 @@ class Seat:
     gives: str = ""    # the model a restart is expected to give, when a session showed it
     why: tuple = ()    # what it is busy with, or what could not be told; empty: a restart cuts nothing
     own: bool = False  # it runs this command
+    asks: bool = False # something only the seat can tell was not recorded, whatever else it is busy with
+
+    @property
+    def idle(self) -> bool:
+        """Free, or busy with nothing but what was not recorded."""
+        return NOT_RECORDED.issuperset(self.why)
 
 
 @dataclass
@@ -87,10 +100,16 @@ def _questions(ledger) -> list | None:
         return None
 
 
-def _turn(session, record: dict) -> list[str]:
+def _untold(record: dict, traces: dict) -> bool:
+    """Whether background tasks still ran at its last turn's end was not recorded: by hooks older than the record, or
+    by a stop that could not write it."""
+    missed = traces.get("stop-unrecorded", "")
+    return not record.get("tasks") and ("tasks" not in record or bool(missed) and missed >= traces.get("stop", ""))
+
+
+def _turn(session, record: dict, traces: dict) -> list[str]:
     """What the census and the seat's own hooks say of its last turn, when that is not "ended, and nothing runs". The
     word for idle is `status`: an idle seat's `state` reads working, blocked or done (measured on 2.1.354)."""
-    from flotilla.watch import fired
     if session.held_on is not None:
         return ["Claude Code holds it at start on a question"]
     if session.status == "busy":
@@ -99,7 +118,6 @@ def _turn(session, record: dict) -> list[str]:
         return ["it waits for an answer at a prompt"]
     if session.status != "idle":
         return [f"the census does not say it is idle ({session.status or 'no status'})"]
-    traces = fired.read(paths.state_dir(), session.session_id)
     began, ended = traces.get("prompt", ""), traces.get("stop", "")
     if not ended:
         return ["no end of a turn of its is recorded"]
@@ -107,13 +125,11 @@ def _turn(session, record: dict) -> list[str]:
         return ["its last turn is not recorded as ended"]
     if record.get("tasks"):
         return ["it runs background tasks"]
-    if "tasks" not in record or traces.get("stop-unrecorded", "") >= ended:
-        return [NO_TASKS]
-    return []
+    return [NO_TASKS] if _untold(record, traces) else []
 
 
-def _busy(ledger, name: str, session, record: dict, namesakes: int, bookings, questions) -> tuple:
-    why = _turn(session, record)
+def _busy(ledger, name: str, session, record: dict, traces: dict, namesakes: int, bookings, questions) -> tuple:
+    why = _turn(session, record, traces)
     if namesakes > 1:
         why.append(f"{namesakes} live sessions of this project carry its name")
     if session.pid is None and session.held_on is None:   # a new process could not be told from this one
@@ -137,6 +153,7 @@ def look(ledger, sessions: list, *, installed: str, places, me=None) -> Look:
     """The running seats of this project - the open post rows' sessions, found by name in the project's own places,
     for the census is machine-wide - and the person's interactive sessions, against the installed version."""
     from flotilla.fleet import gone, retire
+    from flotilla.watch import fired
     records = override.sessions(paths.state_dir())
     ours = gone.of_project(sessions, places)
     found, asked = Look(installed), None
@@ -151,9 +168,11 @@ def look(ledger, sessions: list, *, installed: str, places, me=None) -> Look:
         asked = asked or (_bookings(), _questions(ledger))
         own = me is not None and session.session_id == me.session_id
         namesakes = sum(item.name == name and item.kind == "background" for item in ours)
-        why = ("it runs this command",) if own else _busy(ledger, name, session, record, namesakes, *asked)
+        traces = fired.read(paths.state_dir(), session.session_id)
+        why = ("it runs this command",) if own else _busy(ledger, name, session, record, traces, namesakes, *asked)
         (found.older if "version" in record else found.unknown).append(
-            Seat(name, raised, session, record, version.gives(raised, record, installed, records), why, own))
+            Seat(name, raised, session, record, version.gives(raised, record, installed, records), why, own,
+                 asks="version" not in record or _untold(record, traces)))
     for item in ours:
         record = version.known(item, records.get(item.session_id, {}))
         if item.kind != "background" and version.older(record, installed):
@@ -169,20 +188,22 @@ def covered_names(ledger, installed: str) -> set[str]:
 
 def watched(ledger, sessions: list, *, places) -> tuple[str, list[Seat], list[Seat]]:
     """For the orchestrator's view (part 4): the installed version as last asked, the seats behind that no yes
-    covers, and the seats a yes covers that are free now. The yes goes when another version is installed, or when none
-    of the seats it covers is older any more. The prompt hook passes here, so while nobody is older it costs one file
-    read: `places`, which asks git where the project works, is called only when somebody is."""
+    covers, and the seats a yes covers that wait for nothing now, but maybe for a letter. The yes goes when another
+    version is installed, or when every seat it covers is known to be on the installed one, or gone. The prompt hook
+    passes here, so while nobody is older and no yes stands it costs one file read, and one link per session nothing
+    was recorded of: `places`, which asks git where the project works, is not called."""
     state = paths.state_dir()
     installed, records = override.installed(state), override.sessions(state)
-    found = Look(installed)
-    if any(version.older(records.get(item.session_id, {}), installed) for item in sessions):
+    found, kept = Look(installed), override.restart_left(state, ledger.repo_key)
+    if kept or any(version.older(version.known(item, records.get(item.session_id, {})), installed)
+                   for item in sessions):
         found = look(ledger, sessions, installed=installed, places=places())
     names = covered_names(ledger, installed)
-    covered = [seat for seat in found.older if seat.name in names]
-    if not covered and override.restart_left(state, ledger.repo_key):
+    covered = [seat for seat in found.older + found.unknown if seat.name in names]
+    if kept and not covered:
         override.keep_restart(state, ledger.repo_key, "", [])
     return installed, [seat for seat in found.older if seat.gives and seat not in covered], \
-        [seat for seat in covered if not seat.why]
+        [seat for seat in covered if seat.idle]
 
 
 def may(caller_post: str | None) -> None:
@@ -202,6 +223,26 @@ def _not_restarted(found: Look) -> list[str]:
     """The sessions no pass takes, for the person."""
     return [f"  {name}  Claude Code {on}: an interactive session, never restarted by flotilla; the person leaves it "
             "and opens it again with `claude --resume`" for name, on in found.persons]
+
+
+def _ways(found: Look) -> list[str]:
+    """What only a letter can settle, and what the session that runs the command does for itself."""
+    lines, asks = [], [seat.name for seat in found.older + found.unknown if seat.asks and not seat.own]
+    if asks:
+        lines.append(f"not recorded for {', '.join(asks)}: whether anything of theirs runs in the background. With the "
+                     "person's yes, ask these seats, and no other, by letter, once each; for one that answers that "
+                     "nothing does: `flotilla restart \"<name>\" --asked`")
+    return lines + [_own_way(seat) for seat in found.older + found.unknown if seat.own]
+
+
+def _own_way(seat: Seat) -> str:
+    """A background orchestrator keeps a watch running, and that is a background task: with it, the line the person
+    is given is refused. flotilla's Stop hook asks for no watch: a turn may end without one."""
+    asked = " --asked" if seat.asks else ""
+    return (f"{seat.name} runs this command, so it is not restarted. To move it over: end its `flotilla watch` "
+            "(TaskStop) - while that runs, the seat reads as busy with a background task - tell the person to run "
+            f"`flotilla restart \"{seat.name}\"{asked}` from a terminal and to send it a message after that, and end "
+            "the turn")
 
 
 def _headline(found: Look) -> str:
@@ -225,7 +266,7 @@ def listing(found: Look) -> list[str]:
         word = "not known" if seat in found.unknown else "busy" if seat.why else "free"
         lines.append(f"  {word}  {seat.name}  {_described(seat)}"
                      + (f"\n        {'; '.join(seat.why)}" if seat.why else ""))
-    return [*lines, *_not_restarted(found), COST,
+    return [*lines, *_not_restarted(found), *_ways(found), COST,
             "nothing was changed; with the person's yes, `flotilla restart --fleet --yes` restarts the free ones and "
             "leaves the busy ones"]
 
@@ -327,21 +368,20 @@ def fleet(ledger, *, look_again, census, say, run=None, wait: float = WAIT, poll
             left.discard(name)
             say(_done(seat, found.installed))
         _keep(ledger, found.installed, left, say)
-    for seat in found.older + found.unknown:
-        if seat.own:
-            say(f"left {seat.name}: it runs this command; the person restarts it from a terminal with `flotilla "
-                f"restart \"{seat.name}\"`")
     for line in _not_restarted(found):
         say(line)
     if left:
         say(f"the yes covers the seat(s) left ({', '.join(sorted(left))}): `flotilla watch` names each once it is "
             "free, and the orchestrator restarts it without asking again")
+    for line in _ways(found):
+        say(line)
     return True
 
 
-def one(ledger, name: str, *, look_again, census, say, run=None, wait: float = WAIT, poll: float = POLL, sleep=None,
-        clock=time.monotonic) -> bool:
-    """`flotilla restart "<name>"`: one seat, under the same check; False when it did not come back."""
+def one(ledger, name: str, *, look_again, census, say, asked: bool = False, run=None, wait: float = WAIT,
+        poll: float = POLL, sleep=None, clock=time.monotonic) -> bool:
+    """`flotilla restart "<name>"`: one seat, under the same check; False when it did not come back. `asked`: the seat
+    was asked by letter, and answered that nothing of its runs in the background."""
     found = look_again()
     seat = found.seat(name)
     if seat is None:
@@ -354,9 +394,15 @@ def one(ledger, name: str, *, look_again, census, say, run=None, wait: float = W
         raise RestartRefused(f"`{name}` is no running seat of this fleet; `flotilla fleet` lists its seats, and "
                              "`flotilla revive \"<name>\"` brings back one that is not running - on the installed "
                              "version")
-    if seat.why:
-        own = "; the person restarts it from a terminal" if seat.own else "; nothing was changed"
-        raise RestartRefused(f"`{name}` is busy: {'; '.join(seat.why)}{own}")
+    if seat.own:
+        raise RestartRefused(_own_way(seat))
+    why = [reason for reason in seat.why if not (asked and reason in NOT_RECORDED)]
+    if why and seat.idle:
+        raise RestartRefused(f"`{name}` was not restarted: {'; '.join(why)}. With the person's yes, ask it by letter, "
+                             "once, whether anything of its still runs in the background; when it answers that nothing "
+                             f"does, `flotilla restart \"{name}\" --asked`")
+    if why:
+        raise RestartRefused(f"`{name}` is busy: {'; '.join(why)}; nothing was changed")
     problem = _respawned(seat, found.installed, census=census, run=run, wait=wait, poll=poll,
                          sleep=sleep or reviving.SLEEP, clock=clock)
     if problem:

@@ -97,6 +97,20 @@ def test_a_seat_the_yes_covers_is_named_once_it_is_free(world):
     assert items(world) == [] and world.left()["left"] == [ONE]
 
 
+def test_a_covered_seat_nothing_was_recorded_of_is_named_with_the_way_to_ask_it(world):
+    """Its tasks stay unrecorded for as long as it runs its old hooks: it would never read as free."""
+    override.keep_restart(paths.state_dir(), "app", NEW, [ONE, TWO])
+    world.forget("sid-1", on=OLD)
+    world.forget("sid-2")
+    world.change("sid-2", status="busy")
+    [item] = items(world)
+    assert (item.kind, item.who) == ("free", f"{NEW} {ONE}")
+    assert item.text == (f"run `flotilla restart \"{ONE}\" --asked` once {ONE} has answered by letter that nothing of "
+                         "its runs in the background (ask it once: that was not recorded); the person's yes to Claude "
+                         "Code 2.1.354 covers it")
+    assert world.left()["left"] == [ONE, TWO]   # one whose version is not known is not known to be done
+
+
 def test_a_seat_the_yes_does_not_cover_is_still_behind(world):
     override.keep_restart(paths.state_dir(), "app", NEW, [ONE])
     world.change("sid-1", status="busy")
@@ -113,6 +127,16 @@ def test_the_yes_goes_with_another_version_or_the_last_older_seat(world):
     override.keep_restart(paths.state_dir(), "app", NEW, [ONE])
     world.live = []   # retired: a revived seat runs on the installed version anyway
     assert items(world) == [] and world.left() == {}
+
+
+def test_a_seat_older_by_its_process_alone_is_seen(world):
+    """What it answered on was recorded at its start by an earlier release, which kept no version."""
+    world.forget("sid-1", on=OLD)
+    record_model = override.sessions(paths.state_dir())["sid-1"]
+    assert record_model["model"] == "claude-opus-5-5" and "version" not in record_model
+    world.live = world.live[:1]
+    [item] = items(world)
+    assert item.kind == "behind" and item.text.endswith(f": {ONE}")
 
 
 def test_while_nobody_is_older_git_is_not_asked(world, monkeypatch):

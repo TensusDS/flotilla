@@ -727,6 +727,9 @@ def _restart(ledger, args) -> int:
     from flotilla.fleet import restart as restarting
     if bool(args.name) == bool(args.fleet):
         raise MoveRefused("`flotilla restart` takes a seat's name, or --fleet for every seat on an older Claude Code")
+    if args.asked and not args.name:
+        raise MoveRefused("--asked goes with one seat's name: it says that this seat, asked by letter, answered that "
+                          "nothing of its runs in the background")
     try:
         me = calling_session(census())
     except CensusUnavailable as err:
@@ -751,7 +754,8 @@ def _restart(ledger, args) -> int:
         print("\n".join(restarting.listing(look())))
         return 0
     if args.name:
-        return 0 if restarting.one(ledger, args.name, look_again=look, census=census, say=say) else 1
+        return 0 if restarting.one(ledger, args.name, look_again=look, census=census, say=say, asked=args.asked) \
+            else 1
     return 0 if restarting.fleet(ledger, look_again=look, census=census, say=say) else 1
 
 
