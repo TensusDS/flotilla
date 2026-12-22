@@ -221,6 +221,7 @@ def test_only_older_seats_of_this_project_are_looked_at(tmp_path):
     found = world.look()
     assert [(seat.name, seat.session.session_id, seat.gives) for seat in found.older] == [
         (ONE, "sid-1", "claude-opus-5-6")]
+    assert found.older[0].why == ()   # another project's seat of its name is no second session of it
     assert found.current == ["main session 2"] and found.unknown == ["main session 3"]
 
 
@@ -254,7 +255,9 @@ def test_the_free_seats_are_restarted_one_after_another_each_checked_and_awaited
 def test_a_restarted_seat_is_not_older_any_more_and_its_model_is_not_known(tmp_path):
     """It runs no turn until it is sent a message, so no Stop tells its new version."""
     world = World(tmp_path, ONE)
+    override.keep_restart(paths.state_dir(), "app", NEW, [ONE])
     world.fleet()
+    assert world.left() == {}
     assert world.look().older == [] and world.look().current == [ONE]
     assert override.session_models(paths.state_dir(), "sid-1") == []
 

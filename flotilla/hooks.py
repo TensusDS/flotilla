@@ -718,7 +718,7 @@ def _note_installed(findings) -> None:
         from flotilla.core import paths
         from flotilla.fleet import override
         for item in findings:
-            if item.check == "claude" and item.status == "ok":
+            if item.check == "claude":   # its detail is the version alone when the check found one
                 override.note_installed(paths.state_dir(), item.detail)
     except Exception as err:  # noqa: BLE001 - a record that cannot be kept costs the start nothing
         print(f"flotilla: the installed Claude Code version could not be recorded: {err}", file=sys.stderr)
