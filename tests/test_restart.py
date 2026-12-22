@@ -443,11 +443,13 @@ def test_another_sessions_process_is_not_the_seats(tmp_path):
     assert not world.fleet()[0]
 
 
-def test_a_pass_cut_short_keeps_the_seats_it_found_busy(tmp_path):
+@pytest.mark.parametrize("version, kept", [(NEW, [ONE, "main session 3"]), ("2.1.352", [ONE])],
+                         ids=["a yes to this version", "a yes to another"])
+def test_a_pass_cut_short_keeps_the_seats_it_found_busy(tmp_path, version, kept):
     """The command was killed on its way (a tool call's timeout)."""
     world = World(tmp_path, ONE, "main session 2", "main session 3")
     world.change("sid-1", status="busy")
-    override.keep_restart(paths.state_dir(), "app", NEW, ["main session 3"])   # left by an earlier pass
+    override.keep_restart(paths.state_dir(), "app", version, ["main session 3"])   # left by an earlier pass
 
     def killed(looks):
         if looks == 3:
@@ -455,7 +457,7 @@ def test_a_pass_cut_short_keeps_the_seats_it_found_busy(tmp_path):
     world.before_look = killed
     with pytest.raises(KeyboardInterrupt):
         world.fleet()
-    assert world.left() == {"version": NEW, "left": [ONE, "main session 3"]}
+    assert world.left() == {"version": NEW, "left": kept}
 
 
 def test_a_seat_the_pass_has_not_reached_is_not_named_as_left(tmp_path):
@@ -546,6 +548,8 @@ def test_an_interactive_session_in_a_seats_place_is_not_the_seat(tmp_path):
     world = World(tmp_path, ONE)
     world.change("sid-1", kind="interactive")
     assert world.look().older == [] and world.look().persons == [(ONE, OLD)]
+    world.seat(ONE, 2)   # nor does the person's session of its name make a seat busy: a restart cuts nothing of it
+    assert why(world) == ()
 
 
 def test_nothing_older_says_so_and_ends_the_yes(tmp_path):
