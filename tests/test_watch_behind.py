@@ -228,10 +228,14 @@ def test_a_later_full_list_says_the_person_may_have_answered(world, no_checks):
     assert ASKS in items(world)[0].text   # another update is another question
 
 
-@pytest.mark.parametrize("tell", ["start", "wait", "once"])
-def test_every_way_the_orchestrator_is_told_counts(world, no_checks, capsys, tell):
+@pytest.mark.parametrize("tell", ["start", "renamed", "wait", "once"])
+def test_every_way_the_orchestrator_is_told_counts(world, no_checks, capsys, monkeypatch, tell):
     if tell == "start":
         assert ASKS in hook(world, "session-start", source="startup")
+    elif tell == "renamed":   # the prompt that also gives the session its name prints the list its own way
+        monkeypatch.setattr("flotilla.fleet.lead.due", lambda *args, **kwargs: "orchestrator 2")
+        shown = json.loads(hook(world, "prompt", prompt="go on"))["hookSpecificOutput"]
+        assert shown["sessionTitle"] == "orchestrator 2" and ASKS in shown["additionalContext"]
     elif tell == "once":
         run_watch_command(argparse.Namespace(once=True, wait=0.0, interval=20.0, confirm=5.0, root=str(world.root)),
                           gather=lambda root, sid: context(world), now=NOW, sleep=lambda s: None)
