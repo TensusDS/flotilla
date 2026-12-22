@@ -112,6 +112,12 @@ def test_a_covered_seat_nothing_was_recorded_of_is_named_with_the_way_to_ask_it(
     assert world.left()["left"] == [ONE, TWO]   # one whose version is not known is not known to be done
 
 
+def test_a_yes_that_covers_only_a_seat_whose_version_is_not_known_stands(world):
+    override.keep_restart(paths.state_dir(), "app", NEW, [TWO])
+    world.forget("sid-2")
+    assert keys(world) == [("behind", NEW), ("free", f"{NEW} {TWO}")] and world.left()["left"] == [TWO]
+
+
 def test_a_seat_the_yes_does_not_cover_is_still_behind(world):
     override.keep_restart(paths.state_dir(), "app", NEW, [ONE])
     world.change("sid-1", status="busy")

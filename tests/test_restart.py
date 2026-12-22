@@ -182,8 +182,9 @@ def test_each_reason_alone_makes_a_seat_busy(tmp_path, make, said):
 
 def test_another_live_session_of_its_name_makes_it_busy(tmp_path):
     world = World(tmp_path, ONE)
-    world.live.append(dataclasses.replace(world.live[0], session_id="sid-9", short_id="short9", pid=9))
+    world.live.insert(0, dataclasses.replace(world.live[0], session_id="sid-9", short_id="short9", pid=9))
     assert why(world) == ("2 live sessions of this project carry its name",)
+    assert world.look().seat(ONE).session.session_id == "sid-1"   # the one its post row records, not the first listed
 
 
 def test_a_lane_and_a_queue_that_cannot_be_read_make_it_busy(tmp_path, monkeypatch):
@@ -613,6 +614,16 @@ def test_asked_lifts_neither_a_namesake_nor_the_session_that_runs_the_command(tm
     with pytest.raises(MoveRefused, match="2 live sessions of this project carry its name"):
         world.one(ONE, asked=True)
     assert world.respawned() == []
+
+
+def test_a_task_that_was_recorded_is_not_asked_away_by_a_later_stop_that_was_not(tmp_path):
+    world = World(tmp_path, ONE)
+    record(tasks=True)
+    world.trace("sid-1", "stop-unrecorded", "2026-12-22T11:05:00+00:00")
+    assert why(world) == ("it runs background tasks",)
+    assert not any("--asked" in line for line in restarting.listing(world.look()))
+    with pytest.raises(MoveRefused, match="it runs background tasks"):
+        world.one(ONE, asked=True)
 
 
 def test_the_list_names_the_seats_to_ask_and_no_other(tmp_path):

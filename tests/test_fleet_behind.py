@@ -201,6 +201,8 @@ def test_a_seat_is_marked_by_its_own_session_not_by_a_namesake_elsewhere(fleet):
     line.sessions.insert(0, dataclasses.replace(line.sessions[0], session_id="sid-elsewhere", short_id="elsewhere",
                                                 cwd="/elsewhere"))
     assert line().endswith("model opus (claude-opus-5-6), compacts near 200k")
+    del line.sessions[1]   # the seat's own session is gone: the namesake's marks are not its
+    assert line().endswith("model opus, compacts near 200k")
 
 
 def test_the_fleets_own_seats_are_the_evidence_in_its_list(two_seats):
