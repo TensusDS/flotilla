@@ -465,6 +465,42 @@ def test_a_seat_the_pass_has_not_reached_is_not_named_as_left(tmp_path):
     assert seen == [{}, {}, {}]
 
 
+def test_a_no_is_shown_with_the_list_and_a_later_yes_replaces_it(tmp_path):
+    world = World(tmp_path, ONE, "main session 2")
+    world.change("sid-2", status="busy")
+    said = restarting.declined(world.ledger, NEW, now=NOW)
+    assert said == ("noted: the person does not want the fleet moved to Claude Code 2.1.354. `flotilla watch` says "
+                    "nothing of it until another version is installed; `flotilla restart --fleet` still lists the "
+                    "seats, and `--yes` replaces the no")
+    word = override.update_word(paths.state_dir(), "app", NEW)
+    lines = restarting.listing(world.look(), word)
+    assert lines[1].startswith(f"  free  {ONE}")
+    assert "the person said no to Claude Code 2.1.354 on 2026-12-22 12:00 UTC: do not ask again unless they raise it" \
+        in lines
+    assert override.update_word(paths.state_dir(), "app", "2.1.360") == {}
+    ok, _ = world.fleet()
+    assert ok and world.respawned() == ["short1"] and world.left()["left"] == ["main session 2"]
+    assert "no" not in override.update_word(paths.state_dir(), "app", NEW)
+
+
+def test_what_passed_about_an_update_is_kept_as_it_was_first_said(tmp_path, monkeypatch):
+    later = NOW + dt.timedelta(hours=1)
+    override.note_update(tmp_path, "app", NEW, "told", now=NOW)
+    with monkeypatch.context() as patched:
+        patched.setattr(override, "_edit", lambda state: pytest.fail("the lock was taken for a word already kept"))
+        override.note_update(tmp_path, "app", NEW, "told", now=later)
+    override.note_update(tmp_path, "app", NEW, "no", now=later)
+    assert override.update_word(tmp_path, "app", NEW) == {"told": NOW.isoformat(timespec="seconds"),
+                                                          "no": later.isoformat(timespec="seconds")}
+    override.note_update(tmp_path, "app", "2.1.360", "told", now=later)
+    assert override.update_word(tmp_path, "app", "2.1.360") == {"told": later.isoformat(timespec="seconds")}
+    assert override.update_word(tmp_path, "app", NEW) == {}
+    override.drop_update(tmp_path, "app", "told")
+    assert override.update_word(tmp_path, "app", "2.1.360") == {}
+    (tmp_path / override.FILE).write_text(json.dumps({"repos": {"app": {"update": {"version": NEW, "no": 5}}}}))
+    assert override.update_word(tmp_path, "app", NEW) == {}
+
+
 def test_a_yes_to_another_version_covers_nobody_here(tmp_path):
     world = World(tmp_path, ONE, "main session 2")
     override.keep_restart(paths.state_dir(), "app", "2.1.352", ["main session 2"])
@@ -769,6 +805,17 @@ def test_the_cli_takes_asked_with_one_name_alone(machine):
     assert call(ONE, "--asked")[0] == 0 and world.respawned() == ["short1"]
 
 
+def test_the_cli_records_a_no_for_the_fleet_alone(machine):
+    world, call = machine
+    for args in ((ONE, "--no"), ("--fleet", "--yes", "--no")):
+        code, out = call(*args)
+        assert code == 2 and "--no goes with --fleet, without --yes" in out and world.done == []
+    code, out = call("--fleet", "--no")
+    assert code == 0 and out.startswith("noted: the person does not want the fleet moved") and world.respawned() == []
+    code, out = call("--fleet")
+    assert code == 0 and "the person said no to Claude Code 2.1.354 on " in out and f"free  {ONE}" in out
+
+
 @pytest.mark.parametrize("args", [(), ("--yes",), (ONE, "--fleet")])
 def test_the_cli_takes_a_name_or_the_fleet(machine, args):
     world, call = machine
@@ -776,7 +823,7 @@ def test_the_cli_takes_a_name_or_the_fleet(machine, args):
     assert code == 2 and "takes a seat's name, or --fleet" in out and world.done == []
 
 
-@pytest.mark.parametrize("args", [("--fleet",), ("--fleet", "--yes"), (ONE,)])
+@pytest.mark.parametrize("args", [("--fleet",), ("--fleet", "--yes"), ("--fleet", "--no"), (ONE,)])
 def test_another_seat_may_not_restart_or_ask(machine, args):
     world, call = machine
     world.me = caller("main session 2")
@@ -818,7 +865,7 @@ def test_without_the_census_or_the_installed_version_nothing_is_restarted(machin
 
 @pytest.mark.parametrize("line", ["{cli} restart --fleet", "{cli} restart --fleet --yes",
                                   "{cli} restart \"app-main session 57\"", "{cli} restart --fleet --yes --root .",
-                                  "{cli} restart \"app-main session 57\" --asked"])
+                                  "{cli} restart \"app-main session 57\" --asked", "{cli} restart --fleet --no"])
 def test_the_guards_let_the_orchestrator_run_it(tmp_path, monkeypatch, line):
     """The person's yes is the orchestrator's to ask for, by its post: no guard stands in the way (design, builder's
     calls) - and `--fleet` is not read as the move that names the fleet's model."""

@@ -3,6 +3,7 @@ part 4)."""
 
 import argparse
 import dataclasses
+import datetime as dt
 import io
 import json
 import subprocess
@@ -186,6 +187,99 @@ def test_the_prompt_hook_tells_the_orchestrator_once_and_never_asks_claude(world
     assert "2 seat(s) run on claude-opus-5-5" in prompt()
     world.seat("main session 3", 3)
     assert "claude-opus-5-6" not in prompt()   # the same update: said before
+
+
+def hook(world, event, sid="sid-lead", now=NOW, **payload):
+    out = io.StringIO()
+    data = {"cwd": str(world.root), "session_id": sid, **payload}
+    hooks.run_hook(event, io.StringIO(json.dumps(data)), out=out, now=now,
+                   gather=lambda root, sid: dataclasses.replace(context(world), session_id=sid))
+    return out.getvalue()
+
+
+ASKS = "then ask the person once"
+SAID = "said on 2026-12-22 12:00 UTC; if the person has answered, do not ask again. If not, run `flotilla restart --fleet`"
+
+
+@pytest.fixture
+def no_checks(monkeypatch):
+    from flotilla import doctor
+    monkeypatch.setattr(doctor, "collect", lambda **kw: [])
+
+
+def test_a_later_full_list_says_the_person_may_have_answered(world, no_checks):
+    """After a compaction, or in a new orchestrator, the item is printed again: the question is not to be."""
+    later = NOW + dt.timedelta(hours=3)
+    assert ASKS in hook(world, "prompt", prompt="go on")
+    compacted = hook(world, "session-start", source="compact", now=later)
+    assert SAID in compacted and ASKS not in compacted
+    assert SAID in hook(world, "prompt", sid="sid-another-lead", prompt="hello", now=later)
+    [item] = items(world)
+    assert item.who == NEW and len(render.lines([item], NOW)[0]) <= render.LINE_CHARS
+    override.record_session(paths.state_dir(), "sid-new", by="stop", now=NOW, model="claude-opus-5-7",
+                            version="2.1.360")
+    override.note_installed(paths.state_dir(), "2.1.360")
+    assert ASKS in items(world)[0].text   # another update is another question
+
+
+@pytest.mark.parametrize("tell", ["start", "wait", "once"])
+def test_every_way_the_orchestrator_is_told_counts(world, no_checks, capsys, tell):
+    if tell == "start":
+        assert ASKS in hook(world, "session-start", source="startup")
+    elif tell == "once":
+        run_watch_command(argparse.Namespace(once=True, wait=0.0, interval=20.0, confirm=5.0, root=str(world.root)),
+                          gather=lambda root, sid: context(world), now=NOW, sleep=lambda s: None)
+        assert ASKS in capsys.readouterr().out
+    else:
+        looks, clock = [], iter(range(0, 10_000, 20))
+        seats, world.live = world.live, []
+
+        def gather(root, sid):
+            looks.append(sid)
+            if len(looks) == 3:
+                world.live = seats
+            return context(world)
+        run_watch_command(wait_args(world, 200.0), gather=gather, now=NOW, sleep=lambda s: None,
+                          clock=lambda: next(clock))
+        assert ASKS in capsys.readouterr().out
+    assert items(world)[0].text.startswith(SAID)
+
+
+def test_what_nobody_was_told_is_not_said_to_have_been(world, no_checks, capsys):
+    run_watch_command(wait_args(world, 40.0), gather=lambda root, sid: context(world), now=NOW, sleep=lambda s: None,
+                      clock=iter(range(0, 10_000, 20)).__next__)
+    assert "nothing new" in capsys.readouterr().out   # a wait says nothing of what stood when it began
+    world.orchestrator = dataclasses.replace(world.orchestrator, name="main session 9")   # a seat's own look
+    run_watch_command(argparse.Namespace(once=True, wait=0.0, interval=20.0, confirm=5.0, root=str(world.root)),
+                      gather=lambda root, sid: context(world), now=NOW, sleep=lambda s: None)
+    assert ASKS in items(world)[0].text
+
+
+def test_a_telling_that_cannot_be_recorded_costs_nothing(world, monkeypatch):
+    def busy(*args, **kwargs):
+        raise override.Busy("locked")
+    monkeypatch.setattr(override, "note_update", busy)
+    assert ASKS in hook(world, "prompt", prompt="go on")
+
+
+def test_a_no_keeps_the_item_quiet_until_another_version(world):
+    override.keep_restart(paths.state_dir(), "app", NEW, [ONE])
+    restarting.declined(world.ledger, NEW, now=NOW)
+    assert items(world) == [] and world.left() == {}   # it ends an earlier yes
+    override.record_session(paths.state_dir(), "sid-new", by="stop", now=NOW, model="claude-opus-5-7",
+                            version="2.1.360")
+    override.note_installed(paths.state_dir(), "2.1.360")
+    assert keys(world) == [("behind", "2.1.360")]
+
+
+def test_a_failed_pass_has_the_person_asked_again(world):
+    override.note_update(paths.state_dir(), "app", NEW, "told", now=NOW)
+    world.comes_back.clear()
+    assert not world.fleet()[0]
+    assert ASKS in items(world)[0].text
+    override.note_update(paths.state_dir(), "app", NEW, "told", now=NOW)
+    assert not world.one(ONE)[0]
+    assert ASKS in items(world)[0].text
 
 
 def wait_args(world, seconds):

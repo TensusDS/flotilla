@@ -232,6 +232,51 @@ def drop_restart(state: Path, repo: str, kept: dict) -> None:
             _table(_table(data, "repos"), repo).pop("restart", None)
 
 
+#: What passed about an update: the orchestrator was told that seats are behind, and the person said no to it.
+TOLD, NO = "told", "no"
+
+
+def update_word(state: Path, repo: str, version: str) -> dict:
+    """When each of TOLD and NO was first said of the update to Claude Code `version`; {} for another version: a new
+    update is a new question."""
+    return _update(_load(state), repo, version)
+
+
+def _update(data: dict, repo: str, version: str) -> dict:
+    repos = data.get("repos")
+    mine = repos.get(repo) if isinstance(repos, dict) else None
+    found = mine.get("update") if isinstance(mine, dict) else None
+    if not isinstance(found, dict) or found.get("version") != version:
+        return {}
+    return {word: found[word] for word in (TOLD, NO) if _when(found.get(word)) is not None}
+
+
+def note_update(state: Path, repo: str, version: str, word: str, *, now: dt.datetime) -> None:
+    """Keep that `word` was said of the update to `version`; what was said of another version goes, and a word
+    already kept stays as it was first said. A no ends the yes before it."""
+    if word in update_word(state, repo, version) and not (word == NO and restart_left(state, repo)):
+        return
+    with _edit(state) as data:
+        mine = _table(_table(data, "repos"), repo)
+        mine["update"] = {word: now.isoformat(timespec="seconds"), **_update(data, repo, version), "version": version}
+        if word == NO:
+            mine.pop("restart", None)
+
+
+def drop_update(state: Path, repo: str, word: str) -> None:
+    """Take `word` back: a yes after a no, or a question to be asked again."""
+    with _edit(state) as data:
+        found = _table(_table(data, "repos"), repo).get("update")
+        if isinstance(found, dict):
+            found.pop(word, None)
+
+
+def moment(at: str) -> str:
+    """A kept time as a line shows it: `2026-12-22 12:00 UTC`."""
+    when = _when(at)
+    return f"{when.astimezone(dt.timezone.utc):%Y-%m-%d %H:%M} UTC" if when is not None else "an unknown time"
+
+
 def restart_left(state: Path, repo: str) -> dict:
     """`{"version": ..., "left": [names]}` while a yes still covers seats, else {}."""
     return _restart(_load(state), repo)

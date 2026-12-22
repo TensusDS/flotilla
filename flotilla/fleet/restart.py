@@ -15,7 +15,8 @@ the seat's own hooks record.
 
 `--fleet` lists and changes nothing; `--fleet --yes` is the person's yes, asked for by the orchestrator. That yes
 covers the update: the seats left busy are recorded with the version, so `flotilla watch` names each once it is free
-and nobody asks twice. A seat that does not come back ends the pass and the yes with it.
+and nobody asks twice. A seat that does not come back ends the pass and the yes with it. `--fleet --no` keeps the
+person's no to this version: the watch says nothing of it until another is installed.
 """
 
 from __future__ import annotations
@@ -207,8 +208,10 @@ def watched(ledger, sessions: list, *, places) -> tuple[str, list[Seat], list[Se
     if kept and not named:
         override.drop_restart(state, ledger.repo_key, kept)
     covered = named if kept and kept["version"] == installed else []
-    return installed, [seat for seat in found.older if seat.gives and seat not in covered], \
-        [seat for seat in covered if seat.idle]
+    behind = [seat for seat in found.older if seat.gives and seat not in covered]
+    if behind and override.NO in override.update_word(state, ledger.repo_key, installed):
+        behind = []   # the person was asked, and declined this version
+    return installed, behind, [seat for seat in covered if seat.idle]
 
 
 def may(caller_post: str | None) -> None:
@@ -261,9 +264,17 @@ def _headline(found: Look) -> str:
             "released since may need a newer one: `claude update` is the person's to run")
 
 
-def listing(found: Look) -> list[str]:
+def declined(ledger, installed: str, *, now: dt.datetime) -> str:
+    """`flotilla restart --fleet --no`: the person was asked, and does not want this version now."""
+    override.note_update(paths.state_dir(), ledger.repo_key, installed, override.NO, now=now)
+    return (f"noted: the person does not want the fleet moved to Claude Code {installed}. `flotilla watch` says nothing "
+            "of it until another version is installed; `flotilla restart --fleet` still lists the seats, and `--yes` "
+            "replaces the no")
+
+
+def listing(found: Look, passed: dict | None = None) -> list[str]:
     """`flotilla restart --fleet`: every older seat, free or busy and with what, the ones that could not be told,
-    and what a restart costs."""
+    and what a restart costs. `passed`: what was said about this update (`override.update_word`)."""
     if not found.older and not found.unknown:
         return [_headline(found), *_not_restarted(found)]
     lines = [_headline(found)]
@@ -271,6 +282,9 @@ def listing(found: Look) -> list[str]:
         word = "not known" if seat in found.unknown else "busy" if seat.why else "free"
         lines.append(f"  {word}  {seat.name}  {_described(seat)}"
                      + (f"\n        {'; '.join(seat.why)}" if seat.why else ""))
+    if (passed or {}).get(override.NO):
+        lines.append(f"the person said no to Claude Code {found.installed} on {override.moment(passed[override.NO])}: "
+                     "do not ask again unless they raise it")
     return [*lines, *_not_restarted(found), *_ways(found), COST,
             "nothing was changed; with the person's yes, `flotilla restart --fleet --yes` restarts the free ones and "
             "leaves the busy ones"]
@@ -316,10 +330,21 @@ def _keep(ledger, installed: str, left, say) -> None:
         say(f"note: which seats the yes still covers could not be recorded ({err}); ask again for the ones left")
 
 
-def _stopped(name: str, problem: str, after: list[str]) -> list[str]:
+def _taken_back(ledger, word: str) -> None:
+    """A word on the update that holds no more; one that cannot be taken back costs the restart nothing."""
+    try:
+        override.drop_update(paths.state_dir(), ledger.repo_key, word)
+    except (override.Busy, OSError):
+        pass
+
+
+def _stopped(ledger, installed: str, name: str, problem: str, after: list[str], say) -> None:
+    """A seat did not come back: the yes ends, and the watch asks for the question anew."""
+    _keep(ledger, installed, [], say)
+    _taken_back(ledger, override.TOLD)
     untouched = f" Not touched: {', '.join(after)}." if after else ""
-    return [f"stopped at {name}: {problem}.{untouched} The person's yes ends here: tell them what happened, and ask "
-            "again before any other restart"]
+    say(f"stopped at {name}: {problem}.{untouched} The person's yes ends here: tell them what happened, and ask again "
+        "before any other restart")
 
 
 def _done(seat: Seat, installed: str, on: str) -> str:
@@ -344,6 +369,7 @@ def fleet(ledger, *, look_again, census, say, run=None, wait: float = WAIT, poll
     restart; False when one did not come back. `look_again` looks at the fleet now; `census` is asked while waiting.
     A busy seat is recorded as left when it is met, so a pass cut short keeps what it found."""
     found = look_again()
+    _taken_back(ledger, override.NO)
     if not found.older:
         say(_headline(found))
     names = [seat.name for seat in found.older + found.unknown if not seat.own]
@@ -362,9 +388,7 @@ def fleet(ledger, *, look_again, census, say, run=None, wait: float = WAIT, poll
             problem, on = _respawned(seat, found.installed, census=census, run=run, wait=wait, poll=poll,
                                      sleep=sleep or reviving.SLEEP, clock=clock)
             if problem:
-                _keep(ledger, found.installed, [], say)
-                for line in _stopped(name, problem, names[at + 1:]):
-                    say(line)
+                _stopped(ledger, found.installed, name, problem, names[at + 1:], say)
                 return False
             left.discard(name)
             say(_done(seat, found.installed, on))
@@ -416,9 +440,7 @@ def one(ledger, name: str, *, look_again, census, say, asked: bool = False, run=
     problem, on = _respawned(seat, found.installed, census=census, run=run, wait=wait, poll=poll,
                              sleep=sleep or reviving.SLEEP, clock=clock)
     if problem:
-        _keep(ledger, found.installed, [], say)
-        for line in _stopped(name, problem, []):
-            say(line)
+        _stopped(ledger, found.installed, name, problem, [], say)
         return False
     left = covered_names(ledger, found.installed)
     if name in left:

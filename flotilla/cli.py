@@ -290,6 +290,9 @@ def build_parser() -> argparse.ArgumentParser:
                           help="every seat on an older Claude Code: lists them as free or busy, and changes nothing")
     restart_.add_argument("--yes", action="store_true",
                           help="with --fleet: the person said yes - restart the free ones, leave the busy ones")
+    restart_.add_argument("--no", action="store_true",
+                          help="with --fleet: the person said no to the installed version - the watch says nothing of it "
+                               "until another is installed")
     restart_.add_argument("--asked", action="store_true",
                           help="with one seat's name: the seat was asked by letter and answered that nothing of its "
                                "runs in the background; lifts only what its hooks did not record")

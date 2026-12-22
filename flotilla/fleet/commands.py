@@ -725,13 +725,16 @@ def _revive(ledger, args) -> int:
 
 def _restart(ledger, args) -> int:
     """Move the seats an update left behind over to the installed Claude Code (model version design, part 3)."""
-    from flotilla.fleet import gone
+    import datetime as _dt
+    from flotilla.fleet import gone, override
     from flotilla.fleet import restart as restarting
     if bool(args.name) == bool(args.fleet):
         raise MoveRefused("`flotilla restart` takes a seat's name, or --fleet for every seat on an older Claude Code")
     if args.asked and not args.name:
         raise MoveRefused("--asked goes with one seat's name: it says that this seat, asked by letter, answered that "
                           "nothing of its runs in the background")
+    if args.no and (args.name or args.yes):
+        raise MoveRefused("--no goes with --fleet, without --yes: it keeps the person's no to the installed version")
     try:
         me = calling_session(census())
     except CensusUnavailable as err:
@@ -745,6 +748,12 @@ def _restart(ledger, args) -> int:
     if not installed:
         raise MoveRefused("`claude --version` did not say which version is installed, so no seat can be told to be on "
                           "an older one")
+    if args.no:
+        try:
+            print(restarting.declined(ledger, installed, now=_dt.datetime.now(_dt.timezone.utc)))
+        except (override.Busy, OSError) as err:
+            raise MoveRefused(f"the no could not be recorded ({err}); run it again") from err
+        return 0
     places, seats = gone.places_of(ledger), census_for(ledger)
 
     def look():
@@ -753,7 +762,8 @@ def _restart(ledger, args) -> int:
     def say(line: str) -> None:   # at once: a pass takes seconds per seat, and may be cut short
         print(line, flush=True)
     if not acts:
-        print("\n".join(restarting.listing(look())))
+        print("\n".join(restarting.listing(
+            look(), override.update_word(paths.state_dir(), ledger.repo_key, installed))))
         return 0
     if args.name:
         return 0 if restarting.one(ledger, args.name, look_again=look, census=census, say=say, asked=args.asked) \

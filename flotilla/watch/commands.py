@@ -57,6 +57,7 @@ def run_watch_command(args, *, gather=None, now: dt.datetime | None = None, slee
     if not items and not entries:
         print("attention: none")
         return 0
+    from flotilla.watch import fleet
     moment = now or dt.datetime.now(dt.timezone.utc)
     print("attention:")
     if entries:   # the person's queue as `flotilla inbox` counts it, never one kind of item (final review, I5)
@@ -66,6 +67,7 @@ def run_watch_command(args, *, gather=None, now: dt.datetime | None = None, slee
     rest = [item for item in items if not inbox.covers(item)]
     if rest:
         print("\n".join(render.sections(rest, moment)))
+        fleet.told(ctx, rest, moment)
     return 1
 
 
@@ -138,7 +140,7 @@ def _wait(root, gather, ctx, seconds, interval, now, sleep, clock, confirm=5.0) 
     """Block until an attention item appears that was not there at the start. What was there does not wake it,
     so a standing item cannot turn the wait into a loop. A census that misses a look is asked again at the next one;
     CENSUS_MISSES in a row, or a ledger that cannot be read, end the wait with 2."""
-    from flotilla.watch import render
+    from flotilla.watch import fleet, render
     seen = {_key(item) for item in ctx.fleet()}
     deadline = clock() + seconds
     misses, last = 0, []
@@ -174,7 +176,9 @@ def _wait(root, gather, ctx, seconds, interval, now, sleep, clock, confirm=5.0) 
         if new:
             print(f"census: {len(ctx.live)} live session(s)")
             print("attention (new):")
-            print("\n".join(render.lines(new, now or dt.datetime.now(dt.timezone.utc), limit=10_000)))
+            moment = now or dt.datetime.now(dt.timezone.utc)
+            print("\n".join(render.lines(new, moment, limit=10_000)))
+            fleet.told(ctx, new, moment)
             return 0   # the news is in the output; a wake is not a failure (alpha orchestrator, 0.7.16)
     if misses:   # its last looks saw nothing at all: that is "could not ask", never "nothing new" (review of 406a533)
         print("\n".join(last))

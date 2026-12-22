@@ -112,11 +112,15 @@ class Context:
     def behind(self) -> list:
         """The seats an update of Claude Code left on an older model version, and the ones the person's yes to a
         restart covers that are free now (model version design, part 4); none when it cannot be worked out."""
-        from flotilla.fleet import gone, restart
+        from flotilla.core import paths as _paths
+        from flotilla.fleet import gone, override, restart
         from flotilla.watch import fleet
         try:
-            return fleet.behind_items(*restart.watched(self.ledger, self.sessions,
-                                                       places=lambda: gone.places_of(self.ledger)))
+            installed, behind, free = restart.watched(self.ledger, self.sessions,
+                                                      places=lambda: gone.places_of(self.ledger))
+            at = override.update_word(_paths.state_dir(), self.ledger.repo_key, installed).get(override.TOLD) \
+                if behind else None
+            return fleet.behind_items(installed, behind, free, override.moment(at) if at else "")
         except Exception:  # noqa: BLE001 - a hint; the fleet's other items never wait on it
             return []
 

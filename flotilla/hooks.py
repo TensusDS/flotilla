@@ -454,8 +454,10 @@ def _session_start(ctx, payload, out, now) -> int:
         print("\n".join(render.lines(mine, now)), file=out)
     fleet_items = ctx.fleet() if ctx.is_orchestrator else []
     if fleet_items:
+        from flotilla.watch import fleet
         print("flotilla - the fleet (you are the orchestrator):", file=out)
         print("\n".join(render.lines(fleet_items, now)), file=out)
+        fleet.told(ctx, fleet_items, now)
     return 0
 
 
@@ -508,9 +510,9 @@ def _prompt(ctx, payload, out, now) -> int:
     from flotilla.core import paths
     from flotilla.core.storage import LocalLogStore
     from flotilla.fleet import lead
-    from flotilla.watch import inbox, render, throttle
+    from flotilla.watch import fleet, inbox, render, throttle
     from flotilla.watch.whose import WAITING
-    blocks, keys, entries = [], [], []
+    blocks, keys, entries, news = [], [], [], []
     current = (ctx.me.name or "") if getattr(ctx, "me", None) is not None else None
     title = lead.due(LocalLogStore(paths.state_dir() / "fleet"), str(payload.get("session_id") or ""),
                      current=current, now=now)
@@ -563,8 +565,11 @@ def _prompt(ctx, payload, out, now) -> int:
                 "additionalContext": "\n".join([note, *blocks, *([model_line] if model_line else [])])}
         print(json.dumps({"hookSpecificOutput": body, **({"systemMessage": shown_line} if shown_line else {})}),
               file=out)
+        fleet.told(ctx, news, now)
         return 0
     said = blocks if throttle.due(state, ctx.session_id, throttle.digest(keys) if keys else "", now) else []
+    if said:
+        fleet.told(ctx, news, now)
     if not shown_line and not model_line:
         if said:
             print("\n".join(said), file=out)
