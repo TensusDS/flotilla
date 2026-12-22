@@ -320,6 +320,7 @@ def test_a_census_lost_in_the_pass_leaves_the_seat(tmp_path):
 def test_a_seat_that_does_not_come_back_stops_the_pass_and_ends_the_yes(tmp_path, breaks, said):
     world = World(tmp_path, ONE, "main session 2", "main session 3")
     breaks(world)
+    override.keep_restart(paths.state_dir(), "app", NEW, ["main session 3"])   # left by an earlier pass
     ok, out = world.fleet()
     assert not ok and world.respawned() == ["short1"]
     assert f"stopped at {ONE}: " in out and said in out
