@@ -46,6 +46,14 @@ What a hook says replaces what the session said of itself (`fleet model --runnin
 Code. The file is written only when something in the record changed, since every seat's every turn passes here. This
 is also the fix for #7: the note compares the model in use now, not the one recorded at the start.
 
+*Added after the review (2026-12-22).* A seat raised before this release keeps its old hooks for as long as it runs, so
+nothing of the above is recorded for it - and that is every seat at the first update. Where a running session has no
+recorded version, it is read from its process: `/proc/<pid>/exe` ends in `versions/2.1.353` with the native install
+(` (deleted)` after it when that version was pruned). Read only, by the census's pid; elsewhere, or when it cannot be
+read, the version stays not known. `flotilla restart` and `flotilla revive` record the version of the process that came
+back, for it runs no turn, and so no `Stop`, until it is sent a message. On Claude Code below 2.1.345 `Stop` names no
+model: `flotilla fleet model` then says that the orchestrator's is not known, and the post has it say so itself.
+
 ## Part 2: who is behind
 
 Two separate facts, never mixed:
@@ -58,6 +66,11 @@ flotilla keeps no table of versions: it would be wrong after every release. The 
 Claude Code is the evidence. A seat raised on a full id (`claude-opus-5-5`) asked for that version and is never
 behind. A seat on the installed version is never behind, whatever model it runs on: a restart would change nothing.
 What cannot be read (no record, an id of no known shape, no answer from `claude --version`) marks nobody.
+
+*Added after the review.* Which sessions are evidence: this project's running seats that were raised on an alias of the
+family. When any of them runs on the installed version, only they count, the newest record first; a session outside the
+fleet may run on a full id somebody typed, which says nothing of what the alias gives. With none, every session counts,
+as above. A seat is judged by its own session in this project, not by the first of its name on the machine.
 
 `flotilla fleet`:
 
@@ -95,6 +108,22 @@ a newer Claude Code than the one installed; `claude update` is theirs to run.
 An interactive session (the person's own, the orchestrator's among them) is never restarted; the report names it for
 the person. Neither is the session that runs the command: it would cut its own turn.
 
+*Added after the review:*
+
+- `flotilla restart "<name>" --asked`. What a seat raised before this release runs in the background was never
+  recorded, and only the seat can tell. This is the one exception to "no seat is asked by letter": with the person's
+  yes, the orchestrator asks the seats the list names as not recorded, once each, and `--asked` says that this one
+  answered that nothing of its runs. It lifts what was not recorded (the background tasks, the version) and nothing
+  else: not a recorded task, nor the census, the lane, a question, a namesake or the calling session. One name, never
+  `--fleet`. After the restart the seat's own hooks record.
+- "Nothing is older", and with it `claude update`, is said only when every seat is known. Else the headline says of how
+  many seats it could not be told.
+- A background orchestrator's own `flotilla watch` is a background task, so the line it gives the person is refused
+  while it runs. It ends the watch, gives the line and ends its turn; the person sends it a message afterwards.
+  flotilla's Stop hook does not stand in the way: with no watch it may ask once for a keep-alive task, or for a move
+  the orchestrator holds, and never for the watch.
+- A seat the census gives no short id counts as busy: `claude respawn` takes nothing else.
+
 ## Part 4: the orchestrator's part
 
 - **An item, once per update**: when a seat is behind, `flotilla watch` names an item with the seats, the version
@@ -106,6 +135,19 @@ the person. Neither is the session that runs the command: it would cut its own t
 - **The yes covers this update.** The seats left busy are recorded with the version. When one of them is free,
   `watch` names it and the orchestrator restarts it without asking again. The record goes when no older seat is left,
   or when another version is installed.
+
+*Added after the review:*
+
+- **Asked once, across sessions.** That the item was told is kept per project and installed version, with the time. A
+  later full list - after a compaction, on a resume, in a new orchestrator - says when it was, and not to ask again if
+  the person has answered. A pass that ends the yes because a seat did not come back forgets it: that is asked anew.
+- **A no has a place**: `flotilla restart --fleet --no` keeps it for the installed version. The item stays quiet until
+  another version is installed; `--fleet` still lists, and says when the no was given; a later `--yes` replaces it.
+- **A yes to one version is not spent on another.** Once another version is installed the yes covers nobody, but the
+  record stays until the next `flotilla restart "<name>"`, which refuses, says which version the yes was for, and ends
+  it: `watch` may have named the seat a moment before the update. Without that, the restart would go through on a yes
+  given for something else.
+- A seat the yes covers whose background tasks were never recorded is named by `watch` too, with the `--asked` way.
 
 What a restart costs is said with the list: a model has a prompt cache of its own, so the next turn on the new version
 reads the seat's context uncached. A seat idle for longer than the cache lives pays that anyway.

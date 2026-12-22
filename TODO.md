@@ -11,14 +11,10 @@ fixed by a release, or found fixed - leaves its section for **Done** at the bott
 ## From the work on model versions (2026-12-22, issue #17, branch feat/model-version)
 
 - **Whether `SessionStart` runs on `claude respawn` was not measured**: Claude Code's hooks page names the source
-  `resume` and says nothing of a respawn. `flotilla restart` records the installed version itself when the seat's
-  start hook left no trace since the restart, so a restarted seat is not taken for an older one either way. A live
-  run would say whether that line is ever needed, and whether the hook names the new model.
-  *(checked 2026-12-22 on 0.35.1: open, measure - flotilla/fleet/restart.py _respawned)*
-- **A seat whose hooks have recorded no Claude Code version is only listed as not known**, so the first update after
-  this release may pass unmarked for a seat that still runs the hooks it started with. Its process says the version
-  too (`/proc/<pid>/exe` ends in `versions/2.1.353` with the native install), which the design does not use.
-  *(checked 2026-12-22 on 0.35.1: open, design - flotilla/fleet/restart.py look)*
+  `resume` and says nothing of a respawn. `flotilla restart` and `revive` record the version themselves when the
+  seat's start hook left no trace since, so a restarted seat is not taken for an older one either way. A live run
+  would say whether that is ever needed, and whether the hook names the new model.
+  *(checked 2026-12-22 on 0.35.1: open, measure - flotilla/fleet/revive.py came_back)*
 
 ## From the reviews of the seat keep-alive (2026-12-17, branch feat/seat-keepalive)
 

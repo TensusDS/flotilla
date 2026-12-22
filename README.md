@@ -438,21 +438,32 @@ app-main session 55  (main)  alive (working), claude attach 91be0d44, model opus
 app-sender 26  (sender)  alive (working), claude attach c07e5512, model opus (claude-opus-5-5), compacts near 200k, started on Claude Code 2.1.353 (2.1.354 is installed)
 ```
 
-`behind` needs evidence: a session of the same family that has answered on the installed version with a higher model.
-Until there is one, a seat on an older Claude Code shows the two versions instead. A seat raised on a full id
-(`claude-opus-5-5`) asked for that version and is never behind.
+`behind` needs evidence: a session of the same family that has answered on the installed version with a higher model -
+one of this fleet's own seats raised on the same name, when there is one. Until there is any, a seat on an older Claude
+Code shows the two versions instead. A seat raised on a full id (`claude-opus-5-5`) asked for that version and is never
+behind.
 
-The orchestrator is told once per update and asks you once; its post has it restart nothing without your yes.
+The orchestrator is told once per update and asks you once; its post has it restart nothing without your yes. On a no
+it runs `flotilla restart --fleet --no`, and the watch says nothing more of that version.
 `flotilla restart --fleet` changes nothing: it lists each seat on an older Claude Code as free or busy, and with what.
 With your yes, `flotilla restart --fleet --yes` restarts the free ones one after another (`claude respawn`), each
 checked again right before; a seat keeps its context, name, tree and rows. A seat in a turn, with a background task,
 a place in the lane or a permission question waiting is busy, and so is one flotilla cannot tell about: a restart would
 cut its work. Your yes covers those too: the watch names each once it is free, and the orchestrator restarts it
 without asking again. `flotilla restart "<seat>"` takes one seat under the same check. If a seat does not come back,
-the rest are left alone and you are told. Your own sessions are never restarted; the list names them for you. A model
-has a prompt cache of its own, so a restarted seat's next turn reads its context uncached - as it does anyway after a
-long wait. flotilla never updates Claude Code: that is `claude update`, yours to run. A seat whose hooks have not
-recorded a version yet is listed as not known and left alone.
+the rest are left alone and you are told. Your own sessions are never restarted; the list names them for you. An
+orchestrator that runs in the background cannot restart itself: it ends its watch and its turn, and gives you the line
+to run from a terminal. A model has a prompt cache of its own, so a restarted seat's next turn reads its context
+uncached - as it does anyway after a long wait. flotilla never updates Claude Code: that is `claude update`, yours to
+run.
+
+A seat raised by an earlier flotilla keeps the hooks it started with, and those recorded none of this. Its version is
+read from its process (on Linux, with Claude Code's native install; elsewhere the list says it is not known), but not
+always the model it answers on, so the orchestrator may not be told of it by itself: say that a new model is out, and
+it looks.
+What such a seat runs in the background only the seat can tell. With your yes the orchestrator asks it by letter, once,
+and restarts it with `flotilla restart "<seat>" --asked` when it answers that nothing does; from then on its hooks
+record.
 
 **A seat stopped on a usage limit** reads `limited until <time>` in `flotilla fleet` and `flotilla watch`, not
 idle: a hook records the limit when Claude Code ends a seat's turn on it, and the seat's next normal turn clears it.
@@ -521,7 +532,8 @@ its hooks record at its start, at the end of each turn and at a switch. When eit
 orchestrator and your line say so, at most once an hour, with three ways out: make it the fleet's model (`! flotilla
 fleet model <name>`), mute the note (`! flotilla fleet model --mute <hours>`, until what differs changes), or switch
 back with `/model <default>` in the orchestrator's session (`s` in the picker keeps it to that session), which ends
-the note at the next prompt. With no orchestrator
+the note at the next prompt. Claude Code below 2.1.345 names no model at a turn's end: `flotilla fleet model` then says
+that the orchestrator's is not known, and it says so itself with `--running <name>`. With no orchestrator
 alive nothing is said: a session outside the fleet takes Claude Code's own setting. Only the user settings are
 read: a project's `.claude/settings.json` `model` or `ANTHROPIC_MODEL` is not seen.
 

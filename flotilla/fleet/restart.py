@@ -249,8 +249,8 @@ def _own_way(seat: Seat) -> str:
     asked = " --asked" if seat.asks else ""
     return (f"{seat.name} runs this command, so it is not restarted. To move it over: end its `flotilla watch` "
             "(TaskStop) - while that runs, the seat reads as busy with a background task - tell the person to run "
-            f"`flotilla restart \"{seat.name}\"{asked}` from a terminal and to send it a message after that, and end "
-            "the turn")
+            f"`flotilla restart \"{seat.name}\"{asked}` from a terminal and to send it a message after that, and "
+            "end the turn")
 
 
 def _headline(found: Look) -> str:
@@ -349,8 +349,8 @@ def _stopped(ledger, installed: str, name: str, problem: str, after: list[str], 
 
 def _done(seat: Seat, installed: str, on: str) -> str:
     if on != installed:
-        return (f"restarted {seat.name} ({seat.session.short_id}), but it runs on Claude Code {on}, not on the installed "
-                f"{installed}; it keeps its context")
+        return (f"restarted {seat.name} ({seat.session.short_id}), but it runs on Claude Code {on}, not on the "
+                f"installed {installed}; it keeps its context")
     return f"restarted {seat.name} ({seat.session.short_id}) onto Claude Code {installed}, with its context"
 
 
