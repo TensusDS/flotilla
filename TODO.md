@@ -10,11 +10,13 @@ fixed by a release, or found fixed - leaves its section for **Done** at the bott
 
 ## From the work on model versions (2026-12-22, issue #17, branch feat/model-version)
 
-- **Whether `SessionStart` runs on `claude respawn` was not measured**: Claude Code's hooks page names the source
-  `resume` and says nothing of a respawn. `flotilla restart` and `revive` record the version themselves when the
-  seat's start hook left no trace since, so a restarted seat is not taken for an older one either way. A live run
-  would say whether that is ever needed, and whether the hook names the new model.
-  *(checked 2026-12-22 on 0.35.1: open, measure - flotilla/fleet/revive.py came_back)*
+- **`flotilla fleet` names another session to attach to when two carry a seat's name** (second review): the marks on
+  the line are the seat's own session's, but the `claude attach` id still comes from the first session of that name
+  on the machine. *(checked 2026-12-22 on 0.36.0: still [P] - flotilla/fleet/commands.py:630)*
+- **After a yes to an earlier version, the first `flotilla restart "<seat>"` is refused once** (second review), with
+  the reason and what to do; the same command run again goes through. A dropped yes could be told apart from a yes
+  never given, and the person asked in one step. *(checked 2026-12-22 on 0.36.0: still [P] -
+  flotilla/fleet/restart.py:445)*
 
 ## From the reviews of the seat keep-alive (2026-12-17, branch feat/seat-keepalive)
 
@@ -1264,6 +1266,8 @@ Each is a limitation README states today, judged fixable in principle; none is p
 
 ## Done
 
+- Whether `SessionStart` runs on `claude respawn`: it does, with the source `resume` and no model (measured on Claude
+  Code 2.1.354); what `flotilla restart` and `revive` record themselves covers the second before it (0.36.0).
 - Adopted work follows its heir to its home tree when the gone seat's tree no longer holds the branch, so the
   collector no longer reads the live heir as working there (alpha item 22) (0.31.1).
 - `work show` and the reader's letter name the base a rebase moved the work onto, and the one it moved from; the

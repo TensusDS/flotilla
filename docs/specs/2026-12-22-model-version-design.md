@@ -22,6 +22,8 @@ work from being retired, which was the way they used to come back on the new ver
   and `session_crons`. `SessionStart` named no model in the same run.
 - **A hook can tell its session's Claude Code version**: `AI_AGENT=claude-code_2-1-354_harness` and
   `CLAUDE_CODE_EXECPATH=<...>/versions/2.1.354` are in its environment.
+- **`SessionStart` runs on `claude respawn`**, with the source `resume` and without a model: until its next turn ends,
+  the model a restarted seat runs on is not known.
 - After an update Claude Code moves some idle background sessions over by itself; its log then said `respawned 1/4
   stale workers, 3 refused`, with no reason given. flotilla does not count on it.
 
@@ -156,6 +158,13 @@ reads the seat's context uncached. A seat idle for longer than the cache lives p
 started: Claude Code moves some idle sessions over by itself, and such a pair would say that the alias still gives the
 old model, and hide the whole fleet's mark. A restart records that nothing runs in the background of the new process
 (the seat was free, so nothing was handed over); that is what makes the letter a matter of once per seat.
+
+**The live check.** Two background Haiku sessions as the seats of a scratch fleet, the branch's hooks and commands, a
+state directory of its own; the older version was written into the records by hand. The idle seat was listed as free
+and restarted in 2 s: a new pid, the same short id and `sessionId`, and it still knew what it had been told before.
+The seat with a background command was left alone by `--fleet --yes` and by `--asked`; once the command had ended,
+the orchestrator's view named it as free and the kept yes covered its restart. Not checked live: the letter and
+`--asked` on a seat raised by an earlier release, and an update of Claude Code itself.
 
 ## Not built
 
