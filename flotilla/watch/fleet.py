@@ -110,7 +110,7 @@ def behind_items(installed: str, behind: list, free: list) -> list[Item]:
         runs = ", ".join(sorted({plain(seat.record["model"]) for seat in behind}))
         gives = ", ".join(sorted({seat.gives for seat in behind}))
         items.append(Item(BEHIND, "", f"run `flotilla restart --fleet`, then ask the person once: {len(behind)} seat(s) "
-                                      f"run on {runs}, and a restart on Claude Code {installed} gives {gives}: "
+                                      f"run on {runs}, and Claude Code {installed} is expected to give {gives}: "
                                       f"{', '.join(seat.name for seat in behind)}", "", who=installed))
     for seat in free:
         text = (f"run `flotilla restart \"{seat.name}\" --asked` once {seat.name} has answered by letter that nothing of "

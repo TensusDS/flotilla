@@ -48,6 +48,28 @@ def test_an_older_seat_is_behind_a_session_of_its_family_that_answered_on_the_in
     assert gives(others=[ANSWERED, {**ANSWERED, "model": "claude-opus-5-7[1m]"}, {**ANSWERED}]) == "claude-opus-5-7"
 
 
+def test_seats_raised_on_the_alias_are_the_evidence_when_there_are_any():
+    """Another session may run on a full id somebody typed: it says nothing of what `opus` gives."""
+    typed = {**ANSWERED, "model": "claude-opus-5-7"}
+
+    def says(*seats, others=(typed,)):
+        return version.gives("opus", SEAT, NEW, {f"s{n}": item for n, item in enumerate(others)}, seats)
+    alias = {**ANSWERED, "at": "2026-12-22T10:00:00+00:00"}
+    assert says(("opus", alias)) == "claude-opus-5-6"
+    assert says(("opus[1m]", alias)) == "claude-opus-5-6"
+    assert says(("opus", {**ANSWERED, "model": "claude-opus-5-5"})) == ""   # `opus` still gives the seat's own model
+    newer = {**ANSWERED, "model": "claude-opus-5-8", "at": "2026-12-22T11:00:00+00:00"}
+    assert says(("opus", newer), ("opus", alias)) == "claude-opus-5-8"   # the newest word, whatever the order
+    assert says(("opus", alias), ("opus", newer)) == "claude-opus-5-8"
+    assert says(("opus", {**newer, "model": "claude-opus-5-6"}), ("opus", {**alias, "model": "claude-opus-5-8"})) == \
+        "claude-opus-5-6"
+    # none of these is such a seat: the other sessions' word is taken, as before
+    for seat in (("claude-opus-5-6", alias), ("sonnet", {**alias, "model": "claude-sonnet-5-6"}), ("sonnet", alias),
+                 ("opus", {**alias, "version": OLD}), ("opus", {"version": NEW}), ("", alias),
+                 ("opus", {**alias, "model": "claude-sonnet-5-6"})):
+        assert says(seat) == "claude-opus-5-7", seat
+
+
 @pytest.mark.parametrize("why, changed", [
     ("nobody has answered on the installed version yet", {"others": []}),
     ("the higher model was seen on another version", {"others": [{**ANSWERED, "version": "2.1.352"}]}),
@@ -84,6 +106,34 @@ def test_the_installed_version_is_claudes_own_answer(monkeypatch, answer, read):
         return answer
     monkeypatch.setattr(version, "RUN", run)
     assert version.installed() == read
+
+
+@pytest.fixture
+def two_seats(tmp_path, monkeypatch):
+    """`flotilla fleet` over two seats raised on `opus`."""
+    from fleetkit import FakeClaude
+    from flotilla.core import paths
+    from flotilla.core.storage import LocalLogStore
+    from flotilla.fleet import spawn
+    from flotilla.ledger.commands import open_ledger
+    root = onboarded(tmp_path, monkeypatch)
+    fake = FakeClaude()
+    ledger = open_ledger(root)
+    ledger.run = fake
+    spawn.spawn(ledger, {"main": 2}, census=fake.census, store=LocalLogStore(tmp_path / "names"), caller="test",
+                wait=0.1, poll=0.05, sleep=lambda s: None)
+    monkeypatch.setattr("flotilla.fleet.commands.census", fake.census)
+    monkeypatch.setattr(version, "RUN", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, NEW, ""))
+
+    def told(who, model, on):
+        sid = who if isinstance(who, str) else fake.sessions[who].session_id
+        override.record_session(paths.state_dir(), sid, by="stop", now=NOW, model=model, version=on, tasks=False)
+
+    def lines():
+        code, out = run_cli("fleet", "--root", str(root))
+        assert code == 0, out
+        return [found for found in out.splitlines() if found.startswith("main session ")]
+    return told, lines
 
 
 @pytest.fixture
@@ -151,6 +201,14 @@ def test_a_seat_is_marked_by_its_own_session_not_by_a_namesake_elsewhere(fleet):
     line.sessions.insert(0, dataclasses.replace(line.sessions[0], session_id="sid-elsewhere", short_id="elsewhere",
                                                 cwd="/elsewhere"))
     assert line().endswith("model opus (claude-opus-5-6), compacts near 200k")
+
+
+def test_the_fleets_own_seats_are_the_evidence_in_its_list(two_seats):
+    told, lines = two_seats
+    told(0, "claude-opus-5-5", OLD)
+    told(1, "claude-opus-5-6", NEW)
+    told("sid-another", "claude-opus-5-7", NEW)   # another project's, or one switched to a full id
+    assert lines()[0].endswith(", behind: a restart gives claude-opus-5-6")
 
 
 def test_a_seat_running_what_it_was_raised_on_is_not_named_twice(fleet):

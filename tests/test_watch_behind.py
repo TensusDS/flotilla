@@ -56,7 +56,7 @@ def test_seats_behind_are_one_item_per_installed_version(world):
     [item] = items(world)
     assert (item.kind, item.branch, item.who, item.since) == ("behind", "", NEW, "")
     assert item.text == ("run `flotilla restart --fleet`, then ask the person once: 2 seat(s) run on "
-                         "claude-opus-5-5, and a restart on Claude Code 2.1.354 gives claude-opus-5-6: "
+                         "claude-opus-5-5, and Claude Code 2.1.354 is expected to give claude-opus-5-6: "
                          f"{ONE}, {TWO}")
     world.seat("main session 3", 3, on="2.1.352")
     assert keys(world) == [("behind", NEW)]   # another seat is no other item
@@ -118,15 +118,29 @@ def test_a_seat_the_yes_does_not_cover_is_still_behind(world):
     assert item.kind == "behind" and "1 seat(s)" in item.text and item.text.endswith(f": {TWO}")
 
 
-def test_the_yes_goes_with_another_version_or_the_last_older_seat(world):
+def test_the_yes_covers_nobody_under_another_version_and_goes_with_the_last_older_seat(world):
     override.keep_restart(paths.state_dir(), "app", NEW, [ONE, TWO])
     override.note_installed(paths.state_dir(), "2.1.360")
-    assert items(world) == [] and world.left() == {}   # nobody has answered on 2.1.360, and the yes was to 2.1.354
-    override.note_installed(paths.state_dir(), NEW)
-    assert keys(world) == [("behind", NEW)]
+    assert items(world) == []   # nobody has answered on 2.1.360, and the yes was to 2.1.354
+    # kept, though it covers nobody: a seat the watch named under it a moment ago is refused with the reason
+    assert world.left() == {"version": NEW, "left": [ONE, TWO]}
     override.keep_restart(paths.state_dir(), "app", NEW, [ONE])
+    override.note_installed(paths.state_dir(), NEW)
     world.live = []   # retired: a revived seat runs on the installed version anyway
     assert items(world) == [] and world.left() == {}
+
+
+def test_a_yes_recorded_while_the_watch_looked_is_not_dropped(world, monkeypatch):
+    """A pass that began between the watch's reading of the old yes and its dropping it."""
+    override.keep_restart(paths.state_dir(), "app", "2.1.352", ["main session 9"])
+    real = restarting.look
+
+    def look(*args, **kwargs):
+        override.keep_restart(paths.state_dir(), "app", NEW, [ONE])
+        return real(*args, **kwargs)
+    monkeypatch.setattr(restarting, "look", look)
+    restarting.watched(world.ledger, world.live, places=lambda: gone.places_of(None))
+    assert world.left() == {"version": NEW, "left": [ONE]}
 
 
 def test_a_seat_older_by_its_process_alone_is_seen(world):

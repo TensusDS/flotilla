@@ -134,6 +134,8 @@ def _busy(ledger, name: str, session, record: dict, traces: dict, namesakes: int
         why.append(f"{namesakes} live sessions of this project carry its name")
     if session.pid is None and session.held_on is None:   # a new process could not be told from this one
         why.append("the census does not name its process")
+    if not session.short_id:   # `claude respawn` takes nothing else
+        why.append("the census gives it no short id")
     if bookings is None:
         why.append("the lane could not be read")
     for item in bookings or []:
@@ -156,12 +158,14 @@ def look(ledger, sessions: list, *, installed: str, places, me=None) -> Look:
     from flotilla.watch import fired
     records = override.sessions(paths.state_dir())
     ours = gone.of_project(sessions, places)
-    found, asked = Look(installed), None
-    for name, row in {row.owner: row for row in retire.post_rows(ledger) if row.owner}.items():
+    found, asked, seats = Look(installed), None, []
+    for row in {row.owner: row for row in retire.post_rows(ledger) if row.owner}.values():
         session = gone.seat_session(row, ours, kind="background")
-        if session is None:
-            continue
-        record, raised = version.known(session, records.get(session.session_id, {})), retire.recorded(row)
+        if session is not None:
+            seats.append((row.owner, session, retire.recorded(row),
+                          version.known(session, records.get(session.session_id, {}))))
+    evidence = [(raised, record) for _, _, raised, record in seats]
+    for name, session, raised, record in seats:
         if "version" in record and not version.older(record, installed):
             found.current.append(name)
             continue
@@ -171,7 +175,7 @@ def look(ledger, sessions: list, *, installed: str, places, me=None) -> Look:
         traces = fired.read(paths.state_dir(), session.session_id)
         why = ("it runs this command",) if own else _busy(ledger, name, session, record, traces, namesakes, *asked)
         (found.older if "version" in record else found.unknown).append(
-            Seat(name, raised, session, record, version.gives(raised, record, installed, records), why, own,
+            Seat(name, raised, session, record, version.gives(raised, record, installed, records, evidence), why, own,
                  asks="version" not in record or _untold(record, traces)))
     for item in ours:
         record = version.known(item, records.get(item.session_id, {}))
@@ -188,20 +192,21 @@ def covered_names(ledger, installed: str) -> set[str]:
 
 def watched(ledger, sessions: list, *, places) -> tuple[str, list[Seat], list[Seat]]:
     """For the orchestrator's view (part 4): the installed version as last asked, the seats behind that no yes
-    covers, and the seats a yes covers that wait for nothing now, but maybe for a letter. The yes goes when another
-    version is installed, or when every seat it covers is known to be on the installed one, or gone. The prompt hook
-    passes here, so while nobody is older and no yes stands it costs one file read, and one link per session nothing
-    was recorded of: `places`, which asks git where the project works, is not called."""
+    covers, and the seats a yes covers that wait for nothing now, but maybe for a letter. The yes goes when every seat
+    it covers is known to be on the installed version, or gone. A yes to another version covers nobody and is kept:
+    a seat named under it a moment ago is then refused with the reason (`one`). The prompt hook passes here, so while
+    nobody is older and no yes stands it costs one file read, and one link per session nothing was recorded of:
+    `places`, which asks git where the project works, is not called."""
     state = paths.state_dir()
     installed, records = override.installed(state), override.sessions(state)
     found, kept = Look(installed), override.restart_left(state, ledger.repo_key)
     if kept or any(version.older(version.known(item, records.get(item.session_id, {})), installed)
                    for item in sessions):
         found = look(ledger, sessions, installed=installed, places=places())
-    names = covered_names(ledger, installed)
-    covered = [seat for seat in found.older + found.unknown if seat.name in names]
-    if kept and not covered:
-        override.keep_restart(state, ledger.repo_key, "", [])
+    named = [seat for seat in found.older + found.unknown if kept and seat.name in kept["left"]]
+    if kept and not named:
+        override.drop_restart(state, ledger.repo_key, kept)
+    covered = named if kept and kept["version"] == installed else []
     return installed, [seat for seat in found.older if seat.gives and seat not in covered], \
         [seat for seat in covered if seat.idle]
 
@@ -214,7 +219,7 @@ def may(caller_post: str | None) -> None:
 
 def _described(seat: Seat) -> str:
     running = seat.record.get("model") or "not known"
-    gives = f"; a restart gives {seat.gives}" if seat.gives else ""
+    gives = f"; a restart is expected to give {seat.gives}" if seat.gives else ""
     on = seat.record.get("version") or "not known"
     return f"model {seat.raised or 'unknown'} ({running}), Claude Code {on}{gives}"
 
@@ -396,6 +401,15 @@ def one(ledger, name: str, *, look_again, census, say, asked: bool = False, run=
                              "version")
     if seat.own:
         raise RestartRefused(_own_way(seat))
+    kept = override.restart_left(paths.state_dir(), ledger.repo_key)
+    if kept and kept["version"] != found.installed:
+        try:
+            override.drop_restart(paths.state_dir(), ledger.repo_key, kept)
+        except (override.Busy, OSError):   # it covers nobody, and the next call says this again
+            pass
+        raise RestartRefused(f"the person's yes was to Claude Code {kept['version']}, and {found.installed} is "
+                             "installed now: nothing was restarted, and that yes is over. Tell them which version a "
+                             "restart gives, and ask again")
     why = [reason for reason in seat.why if not (asked and reason in NOT_RECORDED)]
     if why and seat.idle:
         raise RestartRefused(f"`{name}` was not restarted: {'; '.join(why)}. With the person's yes, ask it by letter, "

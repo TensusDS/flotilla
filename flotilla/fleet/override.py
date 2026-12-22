@@ -225,9 +225,20 @@ def keep_restart(state: Path, repo: str, version: str, left) -> None:
             mine.pop("restart", None)
 
 
+def drop_restart(state: Path, repo: str, kept: dict) -> None:
+    """End the yes `kept`, as it was read - unless another has taken its place since."""
+    with _edit(state) as data:
+        if _restart(data, repo) == kept:
+            _table(_table(data, "repos"), repo).pop("restart", None)
+
+
 def restart_left(state: Path, repo: str) -> dict:
     """`{"version": ..., "left": [names]}` while a yes still covers seats, else {}."""
-    repos = _load(state).get("repos")
+    return _restart(_load(state), repo)
+
+
+def _restart(data: dict, repo: str) -> dict:
+    repos = data.get("repos")
     mine = repos.get(repo) if isinstance(repos, dict) else None
     found = mine.get("restart") if isinstance(mine, dict) else None
     if not isinstance(found, dict) or not isinstance(found.get("version"), str) \

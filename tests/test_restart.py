@@ -158,6 +158,7 @@ BUSY = {
     "no status": (lambda w: w.change("sid-1", status=None), "the census does not say it is idle (no status)"),
     "an unknown status": (lambda w: w.change("sid-1", status="compacting"), "does not say it is idle (compacting)"),
     "no process": (lambda w: w.change("sid-1", pid=None), "the census does not name its process"),
+    "no short id": (lambda w: w.change("sid-1", short_id=None), "the census gives it no short id"),
     "no turn's end recorded": (lambda w: (fired._dir(paths.state_dir(), "sid-1") / "stop.at").unlink(),
                                "no end of a turn of its is recorded"),
     "a prompt in the second its turn ended": (lambda w: w.trace("sid-1", "prompt", "2026-12-22T11:05:00+00:00"),
@@ -250,6 +251,16 @@ def test_a_session_nothing_was_recorded_of_is_read_from_its_process(tmp_path):
     assert [(seat.name, seat.record["version"]) for seat in found.older] == [(ONE, OLD), ("main session 3", OLD)]
     assert found.current == ["main session 2"] and found.unknown == [] and found.persons == [("orchestrator 1", OLD)]
     assert found.older[0].why == ("whether it runs background tasks was not recorded",)
+
+
+def test_the_projects_own_seats_say_what_a_restart_is_expected_to_give(tmp_path):
+    world = World(tmp_path, ONE)
+    world.seat("main session 2", 2, on=NEW, model="claude-opus-5-6")
+    record("sid-another", model="claude-opus-5-7", version=NEW)
+    assert world.look().seat(ONE).gives == "claude-opus-5-6"
+    assert "; a restart is expected to give claude-opus-5-6" in restarting.listing(world.look())[1]
+    world.live = world.live[:1]   # the seat that showed it runs no more: other sessions are asked, as for any fleet
+    assert world.look().seat(ONE).gives == "claude-opus-5-7"
 
 
 def test_the_headline_does_not_claim_what_is_not_known(tmp_path):
@@ -404,6 +415,22 @@ def test_a_yes_to_another_version_covers_nobody_here(tmp_path):
     world.change("sid-1", status="busy")
     world.fleet()
     assert world.left() == {"version": NEW, "left": [ONE]}
+
+
+def test_a_yes_to_another_version_is_not_spent_on_this_one(tmp_path):
+    """The watch named the seat under the yes to 2.1.354, and 2.1.355 was installed before the command ran."""
+    world = World(tmp_path, ONE, "main session 2")
+    override.keep_restart(paths.state_dir(), "app", "2.1.352", [ONE, "main session 2"])
+    for asked in (False, True):
+        with pytest.raises(MoveRefused) as refused:
+            world.one(ONE, asked=asked)
+        assert str(refused.value) == (
+            "the person's yes was to Claude Code 2.1.352, and 2.1.354 is installed now: nothing was restarted, and that "
+            "yes is over. Tell them which version a restart gives, and ask again")
+        assert world.respawned() == [] and world.left() == {}
+        override.keep_restart(paths.state_dir(), "app", "2.1.352", ["main session 2"])   # named in the yes or not
+    override.keep_restart(paths.state_dir(), "app", "", [])
+    assert world.one(ONE)[0] and world.respawned() == ["short1"]
 
 
 def test_the_session_that_runs_the_command_and_interactive_ones_are_never_restarted(tmp_path):

@@ -589,12 +589,13 @@ def _runs_on(ledger, view: list[dict], sessions: list | None):
         if session is not None:
             known[item["name"]] = version.known(session, records.get(session.session_id, {}))
     installed = _installed() if any("version" in record for record in known.values()) else ""
+    evidence = [(item.get("model") or "", known[item["name"]]) for item in live if item["name"] in known]
 
     def said(item: dict) -> tuple[str, str]:
         record, raised = known.get(item["name"], {}), item.get("model") or ""
         running = record.get("model", "")
         shown = f" ({running})" if running and running.lower() != raised.lower() else ""
-        gives = version.gives(raised, record, installed, records)
+        gives = version.gives(raised, record, installed, records, evidence)
         if gives:
             return shown, f", behind: a restart gives {gives}"
         if version.older(record, installed):

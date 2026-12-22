@@ -10,7 +10,8 @@ file.
 
 A seat is `older` when its version is lower than the installed one, and `behind` when, besides, a session of its
 family has answered on the installed version with a higher model. flotilla keeps no table of what an alias means where:
-it would be wrong after every release, and the first session to answer is the evidence.
+it would be wrong after every release, and the first session to answer is the evidence. The project's own seats raised
+on the alias are the better evidence: another session may run on a full id somebody typed.
 """
 
 from __future__ import annotations
@@ -98,15 +99,26 @@ def older(record: dict, installed: str) -> bool:
     return mine is not None and now is not None and mine < now
 
 
-def gives(raised: str, record: dict, installed: str, sessions: dict[str, dict]) -> str:
+def _alias_of(raised: str, family: str) -> bool:
+    """The model a seat was raised on names the family, not a version of it."""
+    from flotilla.fleet import model as fleet_model
+    return "claude-" not in raised.lower() and fleet_model.family(raised) == family
+
+
+def gives(raised: str, record: dict, installed: str, sessions: dict[str, dict], seats=()) -> str:
     """The model a restart is expected to give a seat that is behind, or "" when it is not. `raised` is the model it
-    was raised on: a full id asked for that version, and a restart keeps it. `sessions` are every session's record:
-    the highest model of the seat's family that one of them runs on under the installed version."""
-    from flotilla.fleet.model import family
+    was raised on: a full id asked for that version, and a restart keeps it. `seats` are this project's running seats,
+    each the model it was raised on and its record: when some raised on an alias of the family have answered on the
+    installed version, the newest word among them counts, and nothing else does. With none, the highest model of the
+    family in `sessions`, every session's record, under the installed version."""
     mine = model(record.get("model"))
-    if not older(record, installed) or mine is None or "claude-" in raised.lower() or family(raised) != mine[0]:
+    if not older(record, installed) or mine is None or not _alias_of(raised, mine[0]):
         return ""
-    seen = [(found[1], str(item["model"])) for item in sessions.values()
-            if item.get("version") == installed and (found := model(item.get("model"))) and found[0] == mine[0]]
-    best, name = max(seen, default=((), ""))
-    return plain(name) if best > mine[1] else ""
+
+    def answered(item: dict):
+        found = model(item.get("model")) if item.get("version") == installed else None
+        return found[1] if found and found[0] == mine[0] else None
+    own = [item for on, item in seats if _alias_of(on, mine[0]) and answered(item)]
+    found = max(own, key=lambda item: item.get("at", ""), default=None) or \
+        max((item for item in sessions.values() if answered(item)), key=answered, default=None)
+    return plain(str(found["model"])) if found and answered(found) > mine[1] else ""
