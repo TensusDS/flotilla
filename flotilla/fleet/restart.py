@@ -9,8 +9,8 @@ which would wake it to re-read its whole context and say it is idle. Whatever ca
 line says what it was. An open ledger row does not: the seat keeps its context, tree and rows.
 
 `--fleet` lists and changes nothing; `--fleet --yes` is the person's yes, asked for by the orchestrator. That yes
-covers the update: the seats it did not reach are recorded with the version, so `flotilla watch` names each once it is
-free and nobody asks twice. A seat that does not come back ends the pass and the yes with it.
+covers the update: the seats left busy are recorded with the version, so `flotilla watch` names each once it is free
+and nobody asks twice. A seat that does not come back ends the pass and the yes with it.
 """
 
 from __future__ import annotations
@@ -159,6 +159,30 @@ def look(ledger, sessions: list, *, installed: str, places, me=None) -> Look:
     return found
 
 
+def covered_names(ledger, installed: str) -> set[str]:
+    """The seats the person's yes to this version still covers."""
+    kept = override.restart_left(paths.state_dir(), ledger.repo_key)
+    return set(kept["left"]) if kept and kept["version"] == installed else set()
+
+
+def watched(ledger, sessions: list, *, places) -> tuple[str, list[Seat], list[Seat]]:
+    """For the orchestrator's view (part 4): the installed version as last asked, the seats behind that no yes
+    covers, and the seats a yes covers that are free now. The yes goes when another version is installed, or when none
+    of the seats it covers is older any more. The prompt hook passes here, so while nobody is older it costs one file
+    read: `places`, which asks git where the project works, is called only when somebody is."""
+    state = paths.state_dir()
+    installed, records = override.installed(state), override.sessions(state)
+    found = Look(installed)
+    if any(version.older(records.get(item.session_id, {}), installed) for item in sessions):
+        found = look(ledger, sessions, installed=installed, places=places())
+    names = covered_names(ledger, installed)
+    covered = [seat for seat in found.older if seat.name in names]
+    if not covered and override.restart_left(state, ledger.repo_key):
+        override.keep_restart(state, ledger.repo_key, "", [])
+    return installed, [seat for seat in found.older if seat.gives and seat not in covered], \
+        [seat for seat in covered if not seat.why]
+
+
 def may(caller_post: str | None) -> None:
     if caller_post and caller_post not in MAY_RESTART:
         raise RestartRefused(f"restarting a seat is the orchestrator's move, or the person's; a {caller_post} seat "
@@ -239,11 +263,10 @@ def _respawned(seat: Seat, installed: str, *, census, run, wait: float, poll: fl
     return ""
 
 
-def _keep(ledger, installed: str, left: list[str], say) -> None:
-    """Record what the person's yes still covers; [] ends it."""
+def _keep(ledger, installed: str, left, say) -> None:
+    """Record the seats the person's yes still covers; none ends it."""
     try:
-        override.keep_restart(paths.state_dir(), ledger.repo_key, installed, left,
-                              now=dt.datetime.now(dt.timezone.utc))
+        override.keep_restart(paths.state_dir(), ledger.repo_key, installed, left)
     except (override.Busy, OSError) as err:
         say(f"note: which seats the yes still covers could not be recorded ({err}); ask again for the ones left")
 
@@ -255,14 +278,23 @@ def _stopped(name: str, problem: str, after: list[str]) -> list[str]:
 
 
 def _done(seat: Seat, installed: str) -> str:
-    return f"restarted {seat.name} ({seat.session.short_id}): it runs on Claude Code {installed} now, with its context"
+    return f"restarted {seat.name} ({seat.session.short_id}) onto Claude Code {installed}, with its context"
+
+
+def _checked(look_again, name: str) -> tuple[Seat | None, str]:
+    """The seat as it is now, and why it is left; (None, "") when it is no running seat on an older version any more."""
+    try:
+        seat = look_again().seat(name)
+    except CensusUnavailable as err:
+        return None, f"the census could not be asked ({err})"
+    return seat, "; ".join(seat.why) if seat is not None else ""
 
 
 def fleet(ledger, *, look_again, census, say, run=None, wait: float = WAIT, poll: float = POLL, sleep=None,
           clock=time.monotonic) -> bool:
     """`flotilla restart --fleet --yes`: the free seats, one after another, each checked again right before its
     restart; False when one did not come back. `look_again` looks at the fleet now; `census` is asked while waiting.
-    The yes is recorded for every seat before the first restart, so a pass cut short goes on without a second one."""
+    A busy seat is recorded as left when it is met, so a pass cut short keeps what it found."""
     found = look_again()
     if not found.older:
         _keep(ledger, found.installed, [], say)
@@ -270,20 +302,15 @@ def fleet(ledger, *, look_again, census, say, run=None, wait: float = WAIT, poll
             say(line)
         return True
     names = [seat.name for seat in found.older if not seat.own]
-    left = list(names)
-    _keep(ledger, found.installed, left, say)
+    left = covered_names(ledger, found.installed) & set(names)
     for at, name in enumerate(names):
-        try:
-            seat = look_again().seat(name)
-        except CensusUnavailable as err:
-            say(f"left {name}: the census could not be asked ({err})")
-            continue
-        if seat is None:
-            left.remove(name)
+        seat, why = _checked(look_again, name)
+        if why:
+            left.add(name)
+            say(f"left {name}: {why}")
+        elif seat is None:
+            left.discard(name)
             say(f"{name}: no longer a running seat on an older Claude Code; nothing to restart")
-        elif seat.why:
-            say(f"left {name}: {'; '.join(seat.why)}")
-            continue
         else:
             problem = _respawned(seat, found.installed, census=census, run=run, wait=wait, poll=poll,
                                  sleep=sleep or reviving.SLEEP, clock=clock)
@@ -292,7 +319,7 @@ def fleet(ledger, *, look_again, census, say, run=None, wait: float = WAIT, poll
                 for line in _stopped(name, problem, names[at + 1:]):
                     say(line)
                 return False
-            left.remove(name)
+            left.discard(name)
             say(_done(seat, found.installed))
         _keep(ledger, found.installed, left, say)
     for seat in found.older:
@@ -302,8 +329,8 @@ def fleet(ledger, *, look_again, census, say, run=None, wait: float = WAIT, poll
     for line in _not_restarted(found):
         say(line)
     if left:
-        say(f"the yes covers the seat(s) left ({', '.join(left)}): `flotilla watch` names each once it is free, and "
-            "the orchestrator restarts it without asking again")
+        say(f"the yes covers the seat(s) left ({', '.join(sorted(left))}): `flotilla watch` names each once it is "
+            "free, and the orchestrator restarts it without asking again")
     return True
 
 
@@ -330,14 +357,13 @@ def one(ledger, name: str, *, look_again, census, say, run=None, wait: float = W
         raise RestartRefused(f"`{name}` is busy: {'; '.join(seat.why)}{own}")
     problem = _respawned(seat, found.installed, census=census, run=run, wait=wait, poll=poll,
                          sleep=sleep or reviving.SLEEP, clock=clock)
-    kept = override.restart_left(paths.state_dir(), ledger.repo_key)
-    left = kept.get("left", []) if kept.get("version") == found.installed else []
     if problem:
         _keep(ledger, found.installed, [], say)
         for line in _stopped(name, problem, []):
             say(line)
         return False
+    left = covered_names(ledger, found.installed)
     if name in left:
-        _keep(ledger, found.installed, [other for other in left if other != name], say)
+        _keep(ledger, found.installed, left - {name}, say)
     say(_done(seat, found.installed))
     return True

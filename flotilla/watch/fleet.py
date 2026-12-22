@@ -24,6 +24,7 @@ BORROWED = "borrowed-done"
 COLLECTOR, DISK = "collector", "disk"
 OWED = "owed"
 LIMITED, ALL_LIMITED = "limited", "all-limited"
+BEHIND, FREE = "behind", "free"
 IDLE_SEAT_MINUTES = 60
 PILE_MOVES = 3   # this many moves of one seat nobody waits on, while a peer of its post holds none
 SEATS = "seats"
@@ -96,6 +97,24 @@ def owed_items(found) -> list[Item]:
     return [Item(OWED, "", f"decision owed to the person: {item.what} - ask them (AskUserQuestion); they run "
                            f"`{item.answer}`. {item.question}", "", who=item.id)
             for item in found]   # what to do first: a shown line is cut at 200 characters (branch review, I3)
+
+
+def behind_items(installed: str, behind: list, free: list) -> list[Item]:
+    """The seats an update of Claude Code left on an older model version (model version design, part 4). One item for
+    the update, whoever is behind: it does not come back at every seat. And one for each seat the person's yes covers
+    once a restart cuts nothing of it. What to do comes first, the names last: a shown line is cut at 200
+    characters."""
+    from flotilla.fleet.version import plain
+    items = []
+    if behind:
+        runs = ", ".join(sorted({plain(seat.record["model"]) for seat in behind}))
+        gives = ", ".join(sorted({seat.gives for seat in behind}))
+        items.append(Item(BEHIND, "", f"run `flotilla restart --fleet`, then ask the person once: {len(behind)} seat(s) "
+                                      f"run on {runs}, and a restart on Claude Code {installed} gives {gives}: "
+                                      f"{', '.join(seat.name for seat in behind)}", "", who=installed))
+    return items + [Item(FREE, "", f"{seat.name} is free now, and the person's yes to Claude Code {installed} covers "
+                                   f"it: run `flotilla restart \"{seat.name}\"`, no need to ask again", "",
+                         who=f"{installed} {seat.name}") for seat in free]
 
 
 def fleet(rows: dict, profile: dict, sessions, *, post_of, former_of=None, breaks=(), asking=(), claimers=frozenset(),

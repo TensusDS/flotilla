@@ -1,0 +1,218 @@
+"""The orchestrator is told of an update once, and of each seat a yes covers when it is free (model version design,
+part 4)."""
+
+import argparse
+import dataclasses
+import io
+import json
+import subprocess
+
+import pytest
+
+from flotilla import hooks
+from flotilla.core import paths
+from flotilla.core.census import Session
+from flotilla.fleet import gone, override, version
+from flotilla.fleet import restart as restarting
+from flotilla.watch import render
+from flotilla.watch.commands import run_watch_command
+from flotilla.watch.context import Context
+from test_restart import NEW, NOW, OLD, ONE, World
+from watchkit import onboarded, roomy
+
+TWO = "main session 2"
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    """Two seats left on the old Claude Code, a session that answered on the installed one, and an orchestrator."""
+    world = World(tmp_path, ONE, TWO)
+    onboarded(world.root)
+    monkeypatch.setattr(gone, "places_of", lambda ledger: gone.Places(roots=(world.root,)))
+    override.record_session(paths.state_dir(), "sid-new", by="stop", now=NOW, model="claude-opus-5-6", version=NEW)
+    override.note_installed(paths.state_dir(), NEW)
+    world.orchestrator = Session(name="orchestrator 1", session_id="sid-lead", kind="interactive", pid=1,
+                                 short_id="lead", status="busy", state=None, cwd=str(world.root), started_at_ms=1)
+    return world
+
+
+def context(world):
+    from flotilla.gc import due
+    due.passed(world.ledger.state_dir, "app", now=10 ** 12)   # the collector's own item is not this test's
+    world.ledger.events, world.ledger.run = {}, subprocess.run
+    return Context(root=world.root, session_id="sid-lead", sessions=[world.orchestrator, *world.live],
+                   me=world.orchestrator, ledger=world.ledger, rows=world.found, disk_usage=roomy)
+
+
+def items(world):
+    return [item for item in context(world).fleet() if item.kind in ("behind", "free")]
+
+
+def keys(world):
+    return [(item.kind, item.who) for item in items(world)]
+
+
+def test_seats_behind_are_one_item_per_installed_version(world):
+    [item] = items(world)
+    assert (item.kind, item.branch, item.who, item.since) == ("behind", "", NEW, "")
+    assert item.text == ("run `flotilla restart --fleet`, then ask the person once: 2 seat(s) run on "
+                         "claude-opus-5-5, and a restart on Claude Code 2.1.354 gives claude-opus-5-6: "
+                         f"{ONE}, {TWO}")
+    world.seat("main session 3", 3, on="2.1.352")
+    assert keys(world) == [("behind", NEW)]   # another seat is no other item
+    override.record_session(paths.state_dir(), "sid-new", by="stop", now=NOW, model="claude-opus-5-7",
+                            version="2.1.360")
+    override.note_installed(paths.state_dir(), "2.1.360")
+    assert keys(world) == [("behind", "2.1.360")]
+
+
+def test_the_command_to_run_is_seen_however_many_seats_there_are(world):
+    for number in range(3, 20):
+        world.seat(f"main session {number}", number, model=f"claude-opus-4-{number}[1m]")
+    [line] = render.lines(items(world), NOW)
+    assert len(line) <= render.LINE_CHARS and "`flotilla restart --fleet`" in line and "ask the person once" in line
+
+
+@pytest.mark.parametrize("make", [
+    lambda: override.record_session(paths.state_dir(), "sid-new", by="stop", now=NOW, model="claude-opus-5-5"),
+    lambda: override.note_installed(paths.state_dir(), OLD),
+    lambda: (paths.state_dir() / override.FILE).unlink(),
+], ids=["older, with nobody's answer on the new version yet", "the seats run on the installed version", "no record"])
+def test_no_seat_behind_is_no_item(world, make):
+    make()
+    assert items(world) == []
+
+
+def test_a_seat_the_yes_covers_is_named_once_it_is_free(world):
+    override.keep_restart(paths.state_dir(), "app", NEW, [ONE, TWO])
+    world.change("sid-1", status="busy")
+    world.change("sid-2", status="busy")
+    assert items(world) == []   # the person was asked: nothing to do until one is free
+    world.change("sid-2", status="idle")
+    [item] = items(world)
+    assert (item.kind, item.who) == ("free", f"{NEW} {TWO}")
+    assert item.text == (f"{TWO} is free now, and the person's yes to Claude Code 2.1.354 covers it: run `flotilla "
+                         f"restart \"{TWO}\"`, no need to ask again")
+    assert world.one(TWO)[0]
+    assert items(world) == [] and world.left()["left"] == [ONE]
+
+
+def test_a_seat_the_yes_does_not_cover_is_still_behind(world):
+    override.keep_restart(paths.state_dir(), "app", NEW, [ONE])
+    world.change("sid-1", status="busy")
+    [item] = items(world)
+    assert item.kind == "behind" and "1 seat(s)" in item.text and item.text.endswith(f": {TWO}")
+
+
+def test_the_yes_goes_with_another_version_or_the_last_older_seat(world):
+    override.keep_restart(paths.state_dir(), "app", NEW, [ONE, TWO])
+    override.note_installed(paths.state_dir(), "2.1.360")
+    assert items(world) == [] and world.left() == {}   # nobody has answered on 2.1.360, and the yes was to 2.1.354
+    override.note_installed(paths.state_dir(), NEW)
+    assert keys(world) == [("behind", NEW)]
+    override.keep_restart(paths.state_dir(), "app", NEW, [ONE])
+    world.live = []   # retired: a revived seat runs on the installed version anyway
+    assert items(world) == [] and world.left() == {}
+
+
+def test_while_nobody_is_older_git_is_not_asked(world, monkeypatch):
+    """The prompt hook passes here at every prompt of the orchestrator."""
+    override.note_installed(paths.state_dir(), OLD)
+
+    def asked(ledger):
+        raise AssertionError("git was asked where the project works")
+    monkeypatch.setattr(gone, "places_of", asked)
+    assert restarting.watched(world.ledger, world.live, places=lambda: asked(None)) == (OLD, [], [])
+
+
+def test_what_cannot_be_worked_out_costs_the_view_nothing(world, monkeypatch):
+    def broken(*args, **kwargs):
+        raise RuntimeError("no")
+    monkeypatch.setattr(restarting, "watched", broken)
+    world.change("sid-1", status="waiting", state="blocked")
+    found = context(world).fleet()
+    assert found and not [item for item in found if item.kind in ("behind", "free")]
+
+
+def test_the_prompt_hook_tells_the_orchestrator_once_and_never_asks_claude(world, monkeypatch):
+    def asked(*args, **kwargs):
+        raise AssertionError("a hook asked `claude --version`")
+    monkeypatch.setattr(version, "RUN", asked)
+
+    def prompt():
+        out = io.StringIO()
+        payload = {"cwd": str(world.root), "session_id": "sid-lead", "prompt": "go on"}
+        hooks.run_hook("prompt", io.StringIO(json.dumps(payload)), out=out, now=NOW,
+                       gather=lambda root, sid: context(world))
+        return out.getvalue()
+    assert "2 seat(s) run on claude-opus-5-5" in prompt()
+    world.seat("main session 3", 3)
+    assert "claude-opus-5-6" not in prompt()   # the same update: said before
+
+
+def wait_args(world, seconds):
+    return argparse.Namespace(once=False, wait=seconds, interval=20.0, confirm=5.0, root=str(world.root))
+
+
+def test_the_wait_wakes_when_a_covered_seat_is_free(world, capsys):
+    override.keep_restart(paths.state_dir(), "app", NEW, [ONE, TWO])
+    world.change("sid-1", status="busy")
+    world.change("sid-2", status="busy")
+    looks, clock = [], iter(range(0, 10_000, 20))
+
+    def gather(root, sid):
+        looks.append(sid)
+        if len(looks) == 3:
+            world.change("sid-1", status="idle")
+        return context(world)
+    code = run_watch_command(wait_args(world, 200.0), gather=gather, now=NOW, sleep=lambda s: None,
+                             clock=lambda: next(clock))
+    assert code == 0 and f"{ONE} is free now" in capsys.readouterr().out and len(looks) == 3
+
+
+def test_the_watch_asks_the_installed_version_now_and_then(world, monkeypatch, capsys):
+    """An update installed while the orchestrator waits is seen, without a process at every look."""
+    asked, clock = [], iter(range(0, 100_000, 20))
+
+    def run(cmd, **kwargs):
+        asked.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, "2.1.360 (Claude Code)", "")
+    monkeypatch.setattr(version, "RUN", run)
+    world.live = []
+    run_watch_command(wait_args(world, 600.0), gather=lambda root, sid: context(world), now=NOW,
+                      sleep=lambda s: None, clock=lambda: next(clock))
+    assert override.installed(paths.state_dir()) == "2.1.360" and len(asked) == 2   # 30 looks, 15 to five minutes
+
+
+def test_a_watch_without_an_answer_keeps_the_version_known(world, monkeypatch, capsys):
+    code = run_watch_command(argparse.Namespace(once=True, wait=0.0, interval=20.0, confirm=5.0, root=str(world.root)),
+                             gather=lambda root, sid: context(world), now=NOW, sleep=lambda s: None)
+    assert code == 1 and "2 seat(s) run on claude-opus-5-5" in capsys.readouterr().out   # conftest: no `claude`
+    assert override.installed(paths.state_dir()) == NEW
+
+
+def test_a_session_start_keeps_the_version_its_check_asked_for(world, monkeypatch):
+    from flotilla import doctor
+    for status, text, kept in (("ok", "2.1.361", "2.1.361"), ("warn", "version unknown: 'x'", "2.1.361")):
+        monkeypatch.setattr(doctor, "collect", lambda **kw: [doctor.Finding(status, "claude", text)])
+        payload = {"cwd": str(world.root), "session_id": "sid-lead", "source": "startup"}
+        hooks.run_hook("session-start", io.StringIO(json.dumps(payload)), out=io.StringIO(), now=NOW,
+                       gather=lambda root, sid: context(world))
+        assert override.installed(paths.state_dir()) == kept
+
+
+def test_the_installed_version_is_written_only_when_it_changed(tmp_path, monkeypatch):
+    override.note_installed(tmp_path, NEW)
+
+    def locked(state):
+        raise AssertionError("the lock was taken for a version that did not change")
+    monkeypatch.setattr(override, "_edit", locked)
+    override.note_installed(tmp_path, NEW)
+    override.note_installed(tmp_path, "")   # no answer is no news
+    assert override.installed(tmp_path) == NEW
+
+
+def test_a_stranger_named_like_a_seat_is_not_counted(world):
+    world.live.append(dataclasses.replace(world.live[0], session_id="sid-7", short_id="short7", cwd="/elsewhere"))
+    override.record_session(paths.state_dir(), "sid-7", by="stop", now=NOW, model="claude-opus-5-5", version=OLD)
+    assert "2 seat(s)" in items(world)[0].text

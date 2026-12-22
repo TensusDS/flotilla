@@ -246,7 +246,7 @@ def test_the_free_seats_are_restarted_one_after_another_each_checked_and_awaited
                                  "look", "respawn short1", "census",
                                  "look",
                                  "look", "respawn short3", "census"]
-    assert f"restarted {ONE} (short1): it runs on Claude Code 2.1.354 now" in out
+    assert f"restarted {ONE} (short1) onto Claude Code 2.1.354, with its context" in out
     assert "left main session 2: it works in a turn" in out and "covers the seat(s) left (main session 2)" in out
     assert world.left() == {"version": NEW, "left": ["main session 2"]}
 
@@ -325,9 +325,11 @@ def test_a_seat_that_does_not_come_back_stops_the_pass_and_ends_the_yes(tmp_path
     assert override.sessions(paths.state_dir())["sid-1"]["version"] == OLD
 
 
-def test_a_pass_cut_short_keeps_the_yes_for_the_seats_it_did_not_reach(tmp_path):
-    """The command was killed while it waited (a tool call's timeout): the yes covered the whole update."""
-    world = World(tmp_path, ONE, "main session 2")
+def test_a_pass_cut_short_keeps_the_seats_it_found_busy(tmp_path):
+    """The command was killed on its way (a tool call's timeout)."""
+    world = World(tmp_path, ONE, "main session 2", "main session 3")
+    world.change("sid-1", status="busy")
+    override.keep_restart(paths.state_dir(), "app", NEW, ["main session 3"])   # left by an earlier pass
 
     def killed(looks):
         if looks == 3:
@@ -335,7 +337,23 @@ def test_a_pass_cut_short_keeps_the_yes_for_the_seats_it_did_not_reach(tmp_path)
     world.before_look = killed
     with pytest.raises(KeyboardInterrupt):
         world.fleet()
-    assert world.left()["left"] == ["main session 2"]
+    assert world.left() == {"version": NEW, "left": [ONE, "main session 3"]}
+
+
+def test_a_seat_the_pass_has_not_reached_is_not_named_as_left(tmp_path):
+    """The orchestrator's `watch --wait` runs beside the pass: a free seat still to come must not wake it."""
+    world, seen = World(tmp_path, ONE, "main session 2"), []
+    world.before_look = lambda looks: seen.append(world.left())
+    world.fleet()
+    assert seen == [{}, {}, {}]
+
+
+def test_a_yes_to_another_version_covers_nobody_here(tmp_path):
+    world = World(tmp_path, ONE, "main session 2")
+    override.keep_restart(paths.state_dir(), "app", "2.1.352", ["main session 2"])
+    world.change("sid-1", status="busy")
+    world.fleet()
+    assert world.left() == {"version": NEW, "left": [ONE]}
 
 
 def test_the_session_that_runs_the_command_and_interactive_ones_are_never_restarted(tmp_path):
@@ -363,7 +381,7 @@ def test_an_interactive_session_in_a_seats_place_is_not_the_seat(tmp_path):
 def test_nothing_older_says_so_and_ends_the_yes(tmp_path):
     world = World(tmp_path)
     world.seat(ONE, 1, on=NEW)
-    override.keep_restart(paths.state_dir(), "app", NEW, [ONE], now=NOW)
+    override.keep_restart(paths.state_dir(), "app", NEW, [ONE])
     ok, out = world.fleet()
     assert ok and out.startswith("nothing to restart: no seat runs on a Claude Code older than the installed 2.1.354")
     assert "`claude update` is the person's to run" in out and world.left() == {} and world.respawned() == []
@@ -372,7 +390,7 @@ def test_nothing_older_says_so_and_ends_the_yes(tmp_path):
 
 def test_one_seat_is_restarted_under_the_same_check(tmp_path):
     world = World(tmp_path, ONE, "main session 2")
-    override.keep_restart(paths.state_dir(), "app", NEW, [ONE, "main session 2"], now=NOW)
+    override.keep_restart(paths.state_dir(), "app", NEW, [ONE, "main session 2"])
     world.change("sid-1", status="busy")
     with pytest.raises(MoveRefused, match="is busy: it works in a turn; nothing was changed"):
         world.one(ONE)
@@ -387,7 +405,7 @@ def test_one_seat_is_restarted_under_the_same_check(tmp_path):
 
 def test_one_seat_that_does_not_come_back_ends_the_yes(tmp_path):
     world = World(tmp_path, ONE, "main session 2")
-    override.keep_restart(paths.state_dir(), "app", NEW, [ONE, "main session 2"], now=NOW)
+    override.keep_restart(paths.state_dir(), "app", NEW, [ONE, "main session 2"])
     world.comes_back.clear()
     ok, out = world.one(ONE)
     assert not ok and f"stopped at {ONE}" in out and world.left() == {}

@@ -431,9 +431,10 @@ def _session_start(ctx, payload, out, now) -> int:
     from flotilla import doctor
     from flotilla.watch import render
     try:
-        checks = doctor.render(doctor.collect(cwd=ctx.root, timeout=HOOK_CHECK_TIMEOUT, setup=False,
-                                              started_in=Path(payload.get("cwd") or ctx.root) if _fresh(payload)
-                                              else ctx.root), quiet=True)
+        found = doctor.collect(cwd=ctx.root, timeout=HOOK_CHECK_TIMEOUT, setup=False,
+                               started_in=Path(payload.get("cwd") or ctx.root) if _fresh(payload) else ctx.root)
+        checks = doctor.render(found, quiet=True)
+        _note_installed(found)
     except Exception as err:  # noqa: BLE001 - say what could not be checked, go on
         checks = [f"could not check this project: {err}"]
     if checks:
@@ -709,6 +710,18 @@ def _runs_on(event: str, payload: dict, root: Path, now: dt.datetime | None) -> 
         print(f"flotilla: what this session runs on could not be recorded: {err}", file=sys.stderr)
         if event == "stop":
             _trace("stop-unrecorded", payload, root, now)
+
+
+def _note_installed(findings) -> None:
+    """The start's check has just asked `claude --version`: its answer is kept for the hooks that must not ask."""
+    try:
+        from flotilla.core import paths
+        from flotilla.fleet import override
+        for item in findings:
+            if item.check == "claude" and item.status == "ok":
+                override.note_installed(paths.state_dir(), item.detail)
+    except Exception as err:  # noqa: BLE001 - a record that cannot be kept costs the start nothing
+        print(f"flotilla: the installed Claude Code version could not be recorded: {err}", file=sys.stderr)
 
 
 def _limit(event: str, payload: dict, now: dt.datetime | None) -> None:

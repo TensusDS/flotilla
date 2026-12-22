@@ -561,6 +561,17 @@ def _fleet(ledger, args) -> int:
     return 0
 
 
+def _installed() -> str:
+    """The installed Claude Code version, asked now and noted for the hooks, which do not ask; "" without an answer."""
+    from flotilla.fleet import override, version
+    found = version.installed()
+    try:
+        override.note_installed(paths.state_dir(), found)
+    except (override.Busy, OSError):
+        pass
+    return found
+
+
 def _runs_on(view: list[dict]):
     """For a seat of the view, two pieces of its line: the model its session told it runs on, where that says more
     than the one it was raised on, and what an update of Claude Code left it at (model version design, part 2).
@@ -568,7 +579,7 @@ def _runs_on(view: list[dict]):
     from flotilla.fleet import override, version
     records = override.sessions(paths.state_dir())
     seats = [records.get(item.get("session_id") or "", {}) for item in view if item.get("live")]
-    installed = version.installed() if any(item.get("version") for item in seats) else ""
+    installed = _installed() if any(item.get("version") for item in seats) else ""
 
     def said(item: dict) -> tuple[str, str]:
         record, raised = records.get(item.get("session_id") or "", {}), item.get("model") or ""
@@ -703,7 +714,7 @@ def _revive(ledger, args) -> int:
 
 def _restart(ledger, args) -> int:
     """Move the seats an update left behind over to the installed Claude Code (model version design, part 3)."""
-    from flotilla.fleet import gone, version
+    from flotilla.fleet import gone
     from flotilla.fleet import restart as restarting
     if bool(args.name) == bool(args.fleet):
         raise MoveRefused("`flotilla restart` takes a seat's name, or --fleet for every seat on an older Claude Code")
@@ -716,7 +727,7 @@ def _restart(ledger, args) -> int:
     if acts and me is None and os.environ.get("CLAUDECODE"):
         raise MoveRefused("cannot tell which session runs this, and restarting it would cut its own turn; nothing was "
                           "restarted: run it from a terminal")
-    installed = version.installed()
+    installed = _installed()
     if not installed:
         raise MoveRefused("`claude --version` did not say which version is installed, so no seat can be told to be on "
                           "an older one")

@@ -56,7 +56,7 @@ def model(name) -> tuple[str, tuple[int, ...]] | None:
     and for an id of any other shape: what cannot be read is compared with nothing."""
     if not isinstance(name, str):
         return None
-    parts = re.sub(r"\[[^\]]*\]$", "", name.strip().lower()).split("-")
+    parts = plain(name.strip().lower()).split("-")
     words = [part for part in parts[1:] if not part.isdecimal()]
     numbers = [int(part) for part in parts[1:] if part.isdecimal() and len(part) < 6]   # a longer one is a date
     if parts[0] != "claude" or len(words) != 1 or not words[0].isalpha() or not numbers:
@@ -64,6 +64,11 @@ def model(name) -> tuple[str, tuple[int, ...]] | None:
     while len(numbers) > 1 and not numbers[-1]:   # `5-0` is `5`
         numbers.pop()
     return words[0], tuple(numbers)
+
+
+def plain(name: str) -> str:
+    """A model's name without its variant: `claude-opus-5-6[1m]` -> `claude-opus-5-6`."""
+    return re.sub(r"\[[^\]]*\]$", "", name)
 
 
 def older(record: dict, installed: str) -> bool:
@@ -83,4 +88,4 @@ def gives(raised: str, record: dict, installed: str, sessions: dict[str, dict]) 
     seen = [(found[1], str(item["model"])) for item in sessions.values()
             if item.get("version") == installed and (found := model(item.get("model"))) and found[0] == mine[0]]
     best, name = max(seen, default=((), ""))
-    return re.sub(r"\[[^\]]*\]$", "", name) if best > mine[1] else ""
+    return plain(name) if best > mine[1] else ""

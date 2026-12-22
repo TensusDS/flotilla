@@ -36,6 +36,8 @@ def run_watch_command(args, *, gather=None, now: dt.datetime | None = None, slee
         # why a seat is gone is said in a single look, not on each poll of a `--wait`
         gather = lambda root, sid: context.gather(root, sid, census_timeout=context.COMMAND_CENSUS_TIMEOUT,  # noqa: E731
                                                   held_seats=True, gone_reasons=not wait)
+    interval = getattr(args, "interval", 20.0) or 20.0
+    gather = _asking(gather, every=max(1, round(VERSION_EVERY / interval)))
     from flotilla.watch import render
     ctx = gather(root, "")
     problems = _problems(ctx)
@@ -44,7 +46,7 @@ def run_watch_command(args, *, gather=None, now: dt.datetime | None = None, slee
         return 2
     confirm = getattr(args, "confirm", 5.0)
     if wait:
-        return _wait(root, gather, ctx, wait, getattr(args, "interval", 20.0) or 20.0, now, sleep, clock, confirm)
+        return _wait(root, gather, ctx, wait, interval, now, sleep, clock, confirm)
     items = _confirmed(ctx.fleet(), root, gather, confirm, sleep)
     if items is None:
         print("census: could not be asked for the second sample")
@@ -65,6 +67,34 @@ def run_watch_command(args, *, gather=None, now: dt.datetime | None = None, slee
     if rest:
         print("\n".join(render.sections(rest, moment)))
     return 1
+
+
+#: Seconds between two asks of `claude --version` while a `--wait` polls: an update shows within minutes, and a look
+#: costs no process of its own.
+VERSION_EVERY = 300
+
+
+def _ask_version() -> None:
+    """Note the installed Claude Code version, which says who an update left behind (model version design, part 4). No
+    answer, or a record that cannot be written, leaves the one noted before."""
+    from flotilla.core import paths
+    from flotilla.fleet import override, version
+    try:
+        override.note_installed(paths.state_dir(), version.installed())
+    except (override.Busy, OSError):
+        pass
+
+
+def _asking(gather, every: int):
+    """`gather`, asking for the installed version before the first look and every `every` looks after it."""
+    import itertools
+    looks = itertools.count()
+
+    def look(root, sid):
+        if next(looks) % every == 0:
+            _ask_version()
+        return gather(root, sid)
+    return look
 
 
 def _key(item) -> tuple:

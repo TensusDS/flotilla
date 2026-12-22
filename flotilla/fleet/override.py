@@ -196,13 +196,30 @@ def session_models(state: Path, session_id: str) -> list[str]:
     return [word] if word else []
 
 
-def keep_restart(state: Path, repo: str, version: str, left: list[str], *, now: dt.datetime) -> None:
+def note_installed(state: Path, version: str) -> None:
+    """The Claude Code version `claude --version` named, kept for the hooks, which do not ask for it. No answer is
+    no news, and the same answer writes nothing."""
+    from flotilla.fleet import version as claude_code
+    if claude_code.number(version) is None or version == installed(state):
+        return
+    with _edit(state) as data:
+        data["installed"] = version
+
+
+def installed(state: Path) -> str:
+    """The installed Claude Code version as last asked, or ""."""
+    from flotilla.fleet import version
+    found = _load(state).get("installed")
+    return found if version.number(found) is not None else ""
+
+
+def keep_restart(state: Path, repo: str, version: str, left) -> None:
     """The seats the person's yes to a restart onto Claude Code `version` still covers (model version design, part
     4); none left ends the record."""
     with _edit(state) as data:
         mine = _table(_table(data, "repos"), repo)
         if left:
-            mine["restart"] = {"version": version, "left": sorted(left), "at": now.isoformat(timespec="seconds")}
+            mine["restart"] = {"version": version, "left": sorted(left)}
         else:
             mine.pop("restart", None)
 
