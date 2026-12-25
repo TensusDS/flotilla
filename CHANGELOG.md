@@ -8,13 +8,15 @@ each change was made is in [docs/specs/2026-09-22-decisions-log.md](docs/specs/2
 A security fix to the check that tells a release from any other commit (see 0.35.1).
 
 - **A dependency with a name like the project's is not the project.** In `Cargo.lock` and `uv.lock` the check took every
-  package under the project's name for the project itself. So a commit that moved such a dependency to another version
-  together with the project passed for a release, and a direct-push project landed it without a reader. That held for
-  `my_app` beside the project `my-app` in `Cargo.lock`, and in both locks for a package of an index under the very name
-  of the project. Now one entry at most is the project: in `Cargo.lock` the one with the name as `Cargo.toml` writes it
-  and no `source`, in `uv.lock` the `editable` or `virtual` one. When none fits, or more than one, the commit needs a
-  reader.
-- **An honest release may need a reader where it did not before**: when `uv.lock` records the project in another way,
+  package under the project's name for the project itself. So a commit that moved such a dependency from the same old
+  version to the same new one together with the project passed for a release, and a direct-push project landed it
+  without a reader. That held for `my_app` beside the project `my-app` in `Cargo.lock`, and in both locks for a package
+  from elsewhere under the very name of the project.
+- **Now one entry at most is the project**: in `Cargo.lock` the one with the name as `Cargo.toml` writes it and no
+  `source`, in `uv.lock` the `editable` or `virtual` one with the name from `pyproject.toml`. The commit must move the
+  version in that file too. When no entry fits, or more than one, the commit needs a reader.
+- **An honest release may need a reader where it did not before**: when the version of a Cargo workspace stands in
+  `[workspace.package]` of a `Cargo.toml` that names no package, and when `uv.lock` records the project in another way,
   such as `directory` for a workspace package with `editable = false`.
 
 ## 0.36.0 - 2026-12-22

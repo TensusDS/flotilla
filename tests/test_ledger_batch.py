@@ -193,6 +193,21 @@ PROJECT = b"[project]"
      "uv.lock": entries((b"my-app", HERE), (b"my-app", b'source = { directory = "vendor/my-app" }\n'))},
     {"pyproject.toml": named(b"my_app", PROJECT),
      "uv.lock": entries((b"my-app", HERE), (b"my-app", b'source = { editable = "vendor/my-app" }\n'))},
+    # each lock takes the name from its own project file, not from the other one's
+    {"pyproject.toml": named(b"my-app", PROJECT), "Cargo.toml": named(b"my_app").replace(b"0.1.0", b"1.0.0"),
+     "Cargo.lock": entries((b"my-app", b"")) + b'\n[[package]]\nname = "my_app"\nversion = "1.0.0"\n'},
+    {"pyproject.toml": named(b"my-app", PROJECT), "Cargo.toml": named(b"my_app"),
+     "Cargo.lock": entries((b"my-app", b""))},
+    {"pyproject.toml": named(b"my-app", PROJECT).replace(b"0.1.0", b"1.0.0"), "Cargo.toml": named(b"my_app"),
+     "uv.lock": entries((b"my-app", HERE))},
+    {"pyproject.toml": named(b"my-app", PROJECT), "Cargo.toml": b'[workspace.package]\nversion = "0.1.0"\n',
+     "Cargo.lock": entries((b"my-app", b""))},
+    # a source that says two things or is no table, and an entry that is none
+    {"pyproject.toml": named(b"my_app", PROJECT),
+     "uv.lock": entries((b"my-app", b'source = ["editable"]\n'))},
+    {"pyproject.toml": named(b"my_app", PROJECT),
+     "uv.lock": entries((b"my-app", b'source = { editable = ".", directory = "vendor/my-app" }\n'))},
+    {"Cargo.toml": named(b"my-app"), "Cargo.lock": b'version = "0.1.0"\npackage = ["my-app"]\n'},
     # a name that is no name at all
     {"Cargo.toml": named(b"my-app"),
      "Cargo.lock": entries((b"my-app", b"")).replace(b'"my-app"', b'["my-app"]')},

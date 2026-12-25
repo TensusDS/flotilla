@@ -41,7 +41,8 @@ SHOW_RELEASE = ("show", "--format=", "-U0", "--inter-hunk-context=0", "--diff-al
 TOML_VERSIONS = (("version",), ("project", "version"), ("tool", "poetry", "version"), ("package", "version"),
                  ("workspace", "package", "version"))
 TOML_NAMES = (("project", "name"), ("tool", "poetry", "name"), ("package", "name"))
-TOML_LOCKS = frozenset({"uv.lock", "Cargo.lock"})
+# A lock, and the file that gives the project the name it has there.
+TOML_LOCKS = {"uv.lock": "pyproject.toml", "Cargo.lock": "Cargo.toml"}
 
 
 def _git(ledger, *args: str) -> str | None:
@@ -239,7 +240,7 @@ def _only_the_project(ledger, sha: str, path: str, paths: set[str]) -> bool:
             places = [("version",)] + ([("packages", "", "version")] if name == "package-lock.json" else [])
             return _equal_but(_json(before), _json(after), places)
         if name in TOML_LOCKS:
-            names = _project_names(ledger, sha, paths)
+            names = _project_names(ledger, sha, paths, TOML_LOCKS[name])
             old, new = tomllib.loads(before), tomllib.loads(after)
             entries, moved = old.get("package"), new.get("package")
             if not isinstance(entries, list) or not isinstance(moved, list) or len(entries) != len(moved):
@@ -302,8 +303,9 @@ def _is_project(lock: str, entry, names: set[str]) -> bool:
     """Whether this entry of a TOML lock is the project itself, not a package it depends on.
 
     Cargo writes a name as Cargo.toml has it - `my-app` and `my_app` are two packages - and a source for every
-    package but those of a directory. uv writes the normal form of a name, which such two share, and the project as
-    `editable` or `virtual`."""
+    package but those of a directory. uv writes the normal form of a name, which such two share, so only the source
+    tells: `editable` or `virtual` for a project. It writes `directory` for a project in some workspaces, and for a
+    dependency in a directory too, so that counts for neither."""
     if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
         return False
     source = entry.get("source")
@@ -313,9 +315,10 @@ def _is_project(lock: str, entry, names: set[str]) -> bool:
         and _normal(entry["name"]) in {_normal(name) for name in names}
 
 
-def _project_names(ledger, sha: str, paths: set[str]) -> set[str]:
-    """The project's name as the TOML version files this commit changes write it; empty unless they all mean one."""
-    found = set()
+def _project_names(ledger, sha: str, paths: set[str], manifest: str) -> set[str]:
+    """The project's name as the files called `manifest` among those this commit changes write it; empty unless all
+    the TOML version files it changes mean one project."""
+    found, own = set(), set()
     for path in paths:
         if not path.endswith(".toml"):
             continue
@@ -330,7 +333,9 @@ def _project_names(ledger, sha: str, paths: set[str]) -> set[str]:
                 here = here.get(key) if isinstance(here, dict) else None
             if isinstance(here, str):
                 found.add(here)
-    return found if len({_normal(name) for name in found}) == 1 else set()
+                if path.rsplit("/", 1)[-1] == manifest:
+                    own.add(here)
+    return own if len({_normal(name) for name in found}) == 1 else set()
 
 
 def _commit_patch(ledger, sha: str) -> str | None:
