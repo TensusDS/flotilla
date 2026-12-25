@@ -15,9 +15,12 @@ A security fix to the check that tells a release from any other commit (see 0.35
 - **Now one entry at most is the project**: in `Cargo.lock` the one with the name as `Cargo.toml` writes it and no
   `source`, in `uv.lock` the `editable` or `virtual` one with the name from `pyproject.toml`. The commit must move the
   version in that file too. When no entry fits, or more than one, the commit needs a reader.
-- **An honest release may need a reader where it did not before**: when the version of a Cargo workspace stands in
-  `[workspace.package]` of a `Cargo.toml` that names no package, and when `uv.lock` records the project in another way,
-  such as `directory` for a workspace package with `editable = false`.
+- **An honest release may need a reader where it did not before**:
+  - the version of a Cargo workspace stands in `[workspace.package]` of a `Cargo.toml` that names no package, beside a
+    `pyproject.toml` (without one it needed a reader already);
+  - `pyproject.toml` takes its version from `Cargo.toml` (`dynamic = ["version"]`), and an older uv wrote that version
+    into `uv.lock`;
+  - `uv.lock` records the project in another way, such as `directory` for a workspace package with `editable = false`.
 
 ## 0.36.0 - 2026-12-22
 
