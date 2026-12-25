@@ -580,9 +580,17 @@ def test_spawn_refused_on_account_limit(tmp_path, monkeypatch):
 
 
 def test_spawn_anyway_passes_a_limit_and_says_so(tmp_path, monkeypatch):
+    from flotilla.fleet import spawn
     root = _limited_world(tmp_path, monkeypatch, "account")
+    raised = []
+
+    def raise_seat(ledger, seat, **kwargs):
+        raised.append(seat.name)
+        raise spawn.SpawnRefused("a double: nothing is launched")
+    monkeypatch.setattr(spawn, "raise_seat", raise_seat)
     code, out = run_cli("spawn", "-M", "1", "--anyway", "--root", str(root))
     assert "warning: raised under --anyway: review session 1 stopped on the account's" in out, out
+    assert raised == ["main session 1"], out   # past the limit, as far as the launch
 
 
 def test_spawn_warns_on_unknown_scope(tmp_path, monkeypatch):
@@ -600,6 +608,7 @@ def _borrow_world(tmp_path, monkeypatch, caller_name="orchestrator 1", person=""
     monkeypatch.setattr("flotilla.fleet.commands.census", lambda: [me] if me else [])
     monkeypatch.setattr("flotilla.fleet.commands.calling_session", lambda sessions: me)
     monkeypatch.setattr("flotilla.core.caller.person_refusal", lambda what: person and f"{person}; only a person {what}")
+    monkeypatch.setattr("flotilla.fleet.borrow.cap_warning", lambda run: "")   # asks the installed Claude Code
     return root
 
 
