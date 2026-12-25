@@ -38,14 +38,19 @@ green on 3.13 and stopped at collection on 3.11 in CI. CI runs 3.12 and 3.13 bes
 **Run a full suite in a tree nobody is editing.** A suite run while files change under it measures a mix of two
 revisions; a commit, then a run in a separate worktree at that commit, gives a verdict about one.
 
+**In parallel** the suite takes 5 to 7 minutes instead of 14 (8 cores, December 2026): add `--with pytest-xdist` to
+`uv run` and `-n 3 --dist loadfile` to pytest. `loadfile` keeps the tests of one file in one process, in their order.
+
 **Read the verdict from the last line** (`N passed`), not from an exit code: a run killed for memory prints no
 failure, and a pipe into `tail` returns `tail`'s code.
 
 **What `tests/conftest.py` does for every test**, so a test never reaches the machine it runs on: its own state
 directory (`FLOTILLA_STATE_DIR` in `tmp_path`), no call to GitHub, no real process stopped, no memory reading of this
-machine, no census seat held at start, the machine's installed plugins left out. A test that needs one of these
-switches it on itself. **Keep test code under `tests/`**: a script run from elsewhere does not get these fixtures,
-and one such script once wrote the machine's live rig journal.
+machine, no census seat held at start, the machine's installed plugins left out, and a stand-in as the first `claude`
+on PATH. The stand-in gives no answer to a look (`--version`, `agents --json`, `plugin list`), and any other call to it
+fails the test. A test that needs one of these switches it on itself. A test that gives a child a PATH of its own goes
+round the stand-in. **Keep test code under `tests/`**: a script run from elsewhere does not get these fixtures, and one
+such script once wrote the machine's live rig journal.
 
 **Proving that a test guards what it claims.** Break the code the test is about, watch the test fail on the
 assertion you meant, then restore the file and check it:

@@ -64,6 +64,40 @@ def state_dir_per_test(tmp_path, monkeypatch):
     monkeypatch.setenv("FLOTILLA_STATE_DIR", str(tmp_path / "flotilla-state"))
 
 
+STAND_IN = """#!/bin/sh
+case "$1 $2" in
+  "--version "|"agents --json"|"plugin list") ;;
+  *) printf '%s\\n' "claude $1 $2 $3" >> "$0.calls" ;;
+esac
+echo 'the real Claude Code is not reached from a test' >&2
+exit 1
+"""
+
+
+@pytest.fixture(scope="session")
+def claude_stand_in(tmp_path_factory):
+    """A `claude` that does nothing and fails, and writes down every call but the three that only read."""
+    program = tmp_path_factory.mktemp("no-claude") / "claude"
+    program.write_text(STAND_IN, encoding="utf-8")
+    program.chmod(0o755)
+    return program
+
+
+@pytest.fixture(autouse=True)
+def the_real_claude_code_is_not_reached(claude_stand_in, monkeypatch):
+    """The doubles below each close one known way to the machine's Claude Code. A test found another one: it raised a
+    seat with the real `claude --bg`, in every run of the suite, and passed whatever came of it (2026-12-25). So the
+    first `claude` on a test's PATH is a stand-in. A test that asks it for the version, the sessions or the plugins
+    gets no answer, as on a machine without Claude Code; one that calls anything else fails."""
+    calls = claude_stand_in.with_name("claude.calls")
+    monkeypatch.setenv("PATH", f"{claude_stand_in.parent}{os.pathsep}{os.environ.get('PATH', os.defpath)}")
+    yield
+    if calls.exists():
+        said = calls.read_text(encoding="utf-8")
+        calls.unlink()
+        pytest.fail(f"this test called Claude Code for more than a look:\n{said}")
+
+
 @pytest.fixture(autouse=True)
 def github_is_not_asked(monkeypatch):
     """No test asks GitHub for the newest release: a pin in the user's real settings would make a doctor or hook test

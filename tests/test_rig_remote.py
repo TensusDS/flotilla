@@ -12,7 +12,8 @@ from flotilla.rig import remote
 from rigssh import machine, tagged
 
 linux = pytest.mark.skipif(sys.platform != "linux", reason="the machine's scripts use GNU tools and /proc")
-T1, T2 = "j1-aaaaaaaa", "j10-bbbbbbbb"
+# A run is found by its tag among all the processes of the machine, so two suites at once must not share one.
+T1, T2 = f"j1-{os.urandom(4).hex()}", f"j10-{os.urandom(4).hex()}"
 
 
 def ssh(tmp_path, script, *args, stdin=None, timeout=20):
