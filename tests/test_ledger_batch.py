@@ -138,6 +138,87 @@ def uv(left, own=b"0.1.0"):
 
 CARGO = b'[package]\nname = "a"\nversion = "0.1.0"\n\n[dependencies.serde]\nversion = "1.0.190"\n'
 CARGO_LOCK = b'[[package]]\nname = "a"\nversion = "0.1.0"\n\n[[package]]\nname = "serde"\nversion = "1.0.190"\n'
+REGISTRY = b'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+PYPI = b'source = { registry = "https://pypi.org/simple" }\n'
+
+
+def named(name, head=b"[package]"):
+    """The project's own file, by the name it gives itself."""
+    return head + b'\nname = "' + name + b'"\nversion = "0.1.0"\n'
+
+
+def entries(*packages):
+    """A TOML lock of (name, source line) entries, every one of them at 0.1.0. Cargo writes no source for a package
+    of a directory; uv writes the project as `editable` or `virtual`."""
+    return b"version = 1\n" + b"".join(b'\n[[package]]\nname = "' + name + b'"\nversion = "0.1.0"\n' + source
+                                       for name, source in packages)
+
+
+def moved(files):
+    """The same files with every 0.1.0 made 0.2.0."""
+    return {name: data.replace(b'"0.1.0"', b'"0.2.0"') for name, data in files.items()}
+
+
+HERE = b'source = { editable = "." }\n'
+PROJECT = b"[project]"
+
+
+@pytest.mark.parametrize("files", [
+    # Cargo takes `my-app` and `my_app` for two packages, whatever the second one comes from
+    {"Cargo.toml": named(b"my-app"), "Cargo.lock": entries((b"my-app", b""), (b"my_app", REGISTRY))},
+    {"Cargo.toml": named(b"my-app"), "Cargo.lock": entries((b"my-app", b""), (b"my_app", b""))},
+    {"Cargo.toml": named(b"my-app"), "Cargo.lock": entries((b"my-app", b""), (b"my-app", REGISTRY))},
+    # the project's file and the lock's one entry differ in the name, or in where the package comes from
+    {"Cargo.toml": named(b"my-app"), "Cargo.lock": entries((b"my_app", REGISTRY))},
+    {"Cargo.toml": named(b"my-app"), "Cargo.lock": entries((b"my_app", b""))},
+    {"Cargo.toml": named(b"my-app"), "Cargo.lock": entries((b"my-app", REGISTRY))},
+    # two entries that could each be the project
+    {"Cargo.toml": named(b"my-app"), "Cargo.lock": entries((b"my-app", b""), (b"my-app", b""))},
+    {"Cargo.toml": named(b"my_app"), "pyproject.toml": named(b"my-app", PROJECT),
+     "Cargo.lock": entries((b"my_app", b""), (b"my-app", b""))},
+    {"Cargo.toml": named(b"my-app"),
+     "Cargo.lock": entries((b"my-app", b"")) + b'\n[[package]]\nname = "my-app"\nversion = "0.0.9"\n'},
+    # two files that name two projects
+    {"pyproject.toml": named(b"app", PROJECT), "Cargo.toml": named(b"core"),
+     "Cargo.lock": entries((b"core", b""))},
+    # uv writes one normal name for both: the source tells the project from a package of an index or a directory
+    {"pyproject.toml": named(b"my_app", PROJECT), "uv.lock": entries((b"my-app", HERE), (b"my-app", PYPI))},
+    {"pyproject.toml": named(b"my_app", PROJECT), "uv.lock": entries((b"my-app", PYPI))},
+    {"pyproject.toml": named(b"my_app", PROJECT), "uv.lock": entries((b"my-app", b""))},
+    {"pyproject.toml": named(b"my_app", PROJECT),
+     "uv.lock": entries((b"my-app", b'source = { directory = "vendor/my-app" }\n'))},
+    {"pyproject.toml": named(b"my_app", PROJECT),
+     "uv.lock": entries((b"my-app", b'source = { git = "https://example.invalid/my-app?rev=v1#0123" }\n'))},
+    {"pyproject.toml": named(b"my_app", PROJECT),
+     "uv.lock": entries((b"my-app", HERE), (b"my-app", b'source = { directory = "vendor/my-app" }\n'))},
+    {"pyproject.toml": named(b"my_app", PROJECT),
+     "uv.lock": entries((b"my-app", HERE), (b"my-app", b'source = { editable = "vendor/my-app" }\n'))},
+    # a name that is no name at all
+    {"Cargo.toml": named(b"my-app"),
+     "Cargo.lock": entries((b"my-app", b"")).replace(b'"my-app"', b'["my-app"]')},
+    {"pyproject.toml": named(b"my_app", PROJECT),
+     "uv.lock": entries((b"my-app", HERE)).replace(b'"my-app"', b'["my-app"]')},
+])
+def test_a_dependency_with_a_name_like_the_projects_is_not_the_project(tmp_path, files):
+    verdict, sha = released(tmp_path, [name for name in files if name.endswith(".toml")], files, moved(files))
+    assert verdict == [sha]
+
+
+@pytest.mark.parametrize("files, still", [
+    ({"Cargo.toml": named(b"my-app"), "Cargo.lock": entries((b"my-app", b""))}, b""),
+    # a dependency of nearly the same name that stays where it was
+    ({"Cargo.toml": named(b"my-app"), "Cargo.lock": entries((b"my-app", b""))},
+     b'\n[[package]]\nname = "my_app"\nversion = "0.0.9"\n' + REGISTRY),
+    ({"pyproject.toml": named(b"My_App", PROJECT), "uv.lock": entries((b"my-app", HERE))}, b""),
+    ({"pyproject.toml": named(b"my_app", PROJECT),
+      "uv.lock": entries((b"my-app", b'source = { virtual = "." }\n'))}, b""),
+    # one project built by both, each with its own spelling of the name
+    ({"pyproject.toml": named(b"my-app", PROJECT), "Cargo.toml": named(b"my_app"),
+      "uv.lock": entries((b"my-app", HERE)), "Cargo.lock": entries((b"my_app", b""))}, b""),
+])
+def test_the_projects_own_entry_in_a_lock_still_moves_with_it(tmp_path, files, still):
+    files = {name: data + still if name.endswith(".lock") else data for name, data in files.items()}
+    assert released(tmp_path, [name for name in files if name.endswith(".toml")], files, moved(files))[0] == []
 
 
 @pytest.mark.parametrize("files, before, after, setup", [

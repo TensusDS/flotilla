@@ -239,16 +239,15 @@ def _only_the_project(ledger, sha: str, path: str, paths: set[str]) -> bool:
             places = [("version",)] + ([("packages", "", "version")] if name == "package-lock.json" else [])
             return _equal_but(_json(before), _json(after), places)
         if name in TOML_LOCKS:
-            own = _project_name(ledger, sha, paths)
+            names = _project_names(ledger, sha, paths)
             old, new = tomllib.loads(before), tomllib.loads(after)
             entries, moved = old.get("package"), new.get("package")
-            if own is None or not isinstance(entries, list) or not isinstance(moved, list):
+            if not isinstance(entries, list) or not isinstance(moved, list) or len(entries) != len(moved):
                 return False
-            if len(entries) != len(moved):
+            own = [(entry, then) for entry, then in zip(entries, moved) if _is_project(name, entry, names)]
+            if len(own) != 1:  # none, or no telling which
                 return False
-            for entry, then in zip(entries, moved):
-                if isinstance(entry, dict) and isinstance(then, dict) and _normal(entry.get("name")) == own:
-                    _equal_but(entry, then, [("version",)])
+            _equal_but(*own[0], [("version",)])
             return old == new
         if name.endswith(".toml"):
             return _equal_but(tomllib.loads(before), tomllib.loads(after), TOML_VERSIONS)
@@ -295,12 +294,27 @@ def _equal_but(old, new, places) -> bool:
     return old == new
 
 
-def _normal(name) -> str | None:
-    return re.sub(r"[-_.]+", "-", name).lower() if isinstance(name, str) else None
+def _normal(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
 
 
-def _project_name(ledger, sha: str, paths: set[str]) -> str | None:
-    """The project's name, from the TOML version files this commit changes; None unless there is exactly one."""
+def _is_project(lock: str, entry, names: set[str]) -> bool:
+    """Whether this entry of a TOML lock is the project itself, not a package it depends on.
+
+    Cargo writes a name as Cargo.toml has it - `my-app` and `my_app` are two packages - and a source for every
+    package but those of a directory. uv writes the normal form of a name, which such two share, and the project as
+    `editable` or `virtual`."""
+    if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
+        return False
+    source = entry.get("source")
+    if lock == "Cargo.lock":
+        return source is None and entry["name"] in names
+    return isinstance(source, dict) and set(source) in ({"editable"}, {"virtual"}) \
+        and _normal(entry["name"]) in {_normal(name) for name in names}
+
+
+def _project_names(ledger, sha: str, paths: set[str]) -> set[str]:
+    """The project's name as the TOML version files this commit changes write it; empty unless they all mean one."""
     found = set()
     for path in paths:
         if not path.endswith(".toml"):
@@ -309,14 +323,14 @@ def _project_name(ledger, sha: str, paths: set[str]) -> str | None:
         try:
             doc = tomllib.loads(text) if text is not None else {}
         except ValueError:
-            return None
+            return set()
         for place in TOML_NAMES:
             here = doc
             for key in place:
                 here = here.get(key) if isinstance(here, dict) else None
             if isinstance(here, str):
-                found.add(_normal(here))
-    return found.pop() if len(found) == 1 else None
+                found.add(here)
+    return found if len({_normal(name) for name in found}) == 1 else set()
 
 
 def _commit_patch(ledger, sha: str) -> str | None:
